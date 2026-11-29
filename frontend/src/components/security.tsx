@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { NavLink } from "react-router-dom";
+import { NavLink } from "react-router";
 import { Flame, ShieldAlert, ShieldCheck, Skull } from "lucide-react";
 import { cn } from "../lib/format";
 import { useOrg } from "../lib/org";

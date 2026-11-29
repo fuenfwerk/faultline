@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router";
 import { FolderKanban, Plus } from "lucide-react";
 import { api, atLeast, type Project, type Team } from "../lib/api";
 import { useOrg } from "../lib/org";

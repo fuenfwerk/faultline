@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router";
 import { ArrowDown, ArrowLeft, ArrowUp, Bell, BellOff, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, MessageSquare, MessageSquareText, MoreHorizontal, Star, Trash2 } from "lucide-react";
 import { api, type Attachment, type EventSummary, type FullEvent, type Issue, type IssueUpdate, type TagSummary } from "../lib/api";
 import { IgnoreButton, ResolveButton, SubstatusBadge, UnresolveButton } from "../components/IssueActions";

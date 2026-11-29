@@ -1,4 +1,4 @@
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router";
 import { ArrowLeft } from "lucide-react";
 import { useApi, useQueryState } from "../lib/hooks";
 import { cn, fmtDate, ms } from "../lib/format";

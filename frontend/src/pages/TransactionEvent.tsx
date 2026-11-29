@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useParams } from "react-router";
 import { ArrowLeft, Bug } from "lucide-react";
 import { useApi } from "../lib/hooks";
 import type { Json } from "../lib/api";

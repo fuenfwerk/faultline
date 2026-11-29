@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router";
 import { Bug, ChevronLeft, ChevronRight, Clock, Merge, Star, UserRound, Users } from "lucide-react";
 import { api, type Issue, type IssueUpdate } from "../lib/api";
 import { IgnoreButton, ResolveButton, SubstatusBadge, UnresolveButton } from "../components/IssueActions";

@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { Link } from "react-router-dom";
+import { Link } from "react-router";
 import { ChevronLeft, ChevronRight, ShieldCheck } from "lucide-react";
 import { useApi, useQueryState } from "../../lib/hooks";
 import { useOrg } from "../../lib/org";

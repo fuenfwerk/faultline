@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useParams } from "react-router";
 import { KeyRound, Plus, Trash2 } from "lucide-react";
 import { api, atLeast, roles, type Org, type User } from "../lib/api";
 import { useOrg } from "../lib/org";

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link } from "react-router";
 import { X } from "lucide-react";
 import { useLive, type LiveEvent } from "../lib/live";
 import { useOrg } from "../lib/org";

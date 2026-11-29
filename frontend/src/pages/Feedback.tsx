@@ -1,4 +1,4 @@
-import { Link } from "react-router-dom";
+import { Link } from "react-router";
 import { MessageSquareText } from "lucide-react";
 import { useApi, useQueryState } from "../lib/hooks";
 import { timeAgo } from "../lib/format";

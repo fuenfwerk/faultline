@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link } from "react-router";
 import { Plus, Scale, Trash2 } from "lucide-react";
 import { api, atLeast } from "../../lib/api";
 import { useApi, useQueryState } from "../../lib/hooks";

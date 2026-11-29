@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
-import { Navigate, Outlet, Route, Routes, useLocation, useParams } from "react-router-dom";
+import { Navigate, Outlet, Route, Routes, useLocation, useParams } from "react-router";
 import { api, ApiError, type AppConfig, type Org, type User } from "./lib/api";
 import { OrgContext, type OrgCtx } from "./lib/org";
 import { applyTheme } from "./lib/theme";
@@ -135,7 +135,7 @@ export default function App() {
                 <Route path="projects/:slug" element={<ProjectSettings />} />
                 <Route path="settings" element={<Navigate to="profile" replace />} />
                 <Route path="settings/:tab" element={<Settings />} />
-                <Route path="*" element={<Navigate to="." replace />} />
+                <Route path="*" element={<OrgHomeRedirect />} />
               </Route>
             </Route>
             <Route path="*" element={<RootRedirect orgs={orgs} />} />
@@ -164,6 +164,13 @@ function RootRedirect({ orgs }: { orgs: Org[] }) {
   // Keep legacy paths working (e.g. /issues/12 -> /o/acme/issues/12).
   const rest = location.pathname === "/" || location.pathname === "/login" || location.pathname === "/setup" ? "" : location.pathname;
   return <Navigate to={`/o/${target.slug}${rest}${location.search}`} replace />;
+}
+
+// Unknown paths inside an org go to its overview. An absolute target: a relative "." in a splat
+// route resolves to the unknown path itself since React Router 7.
+function OrgHomeRedirect() {
+  const { org } = useParams();
+  return <Navigate to={`/o/${org}`} replace />;
 }
 
 function OrgScope({ orgs, reloadOrgs }: { orgs: Org[]; reloadOrgs: () => Promise<void> }) {

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router";
 import { ArrowLeft, ChevronDown, ChevronRight, FileCode2, ImageUp, Plus, Trash2 } from "lucide-react";
 import { ApiError, api, atLeast, type Project, type ProjectKey, type Team } from "../lib/api";
 import { useOrg } from "../lib/org";

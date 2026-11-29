@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router";
 import { useSession } from "../App";
 import { api } from "../lib/api";
 import { Button, ErrorBox, Field, Input } from "../components/ui";

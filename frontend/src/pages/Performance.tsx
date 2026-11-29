@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link } from "react-router";
 import { Activity, Search } from "lucide-react";
 import { useApi, useQueryState } from "../lib/hooks";
 import { cn, compact, ms, timeAgo } from "../lib/format";

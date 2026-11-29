@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router";
 import { KeyRound } from "lucide-react";
 import { useConfig, useSession } from "../App";
 import { api } from "../lib/api";

@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate } from "react-router";
 import { Mail, Plus, Trash2, UserPlus, Users as UsersIcon } from "lucide-react";
 import { api, atLeast, roles, type Invite, type Member, type Org, type Role, type Team } from "../lib/api";
 import { useApi } from "../lib/hooks";
