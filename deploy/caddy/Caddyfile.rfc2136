@@ -1,0 +1,15 @@
+# HTTPS via the DNS-01 challenge with RFC 2136 dynamic updates (TSIG), for servers that are not reachable from the
+# internet. Needs a Caddy image with the caddy-dns/rfc2136 module (CADDY_IMAGE, see SETUP.md).
+{$FAULTLINE_DOMAIN} {
+	tls {
+		dns rfc2136 {
+			key_name {$TSIG_KEY_NAME}
+			key_alg hmac-sha256
+			key {$TSIG_KEY}
+			server {$TSIG_SERVER}
+		}
+	}
+	header Strict-Transport-Security "max-age=31536000"
+	encode zstd gzip
+	reverse_proxy faultline:8000
+}

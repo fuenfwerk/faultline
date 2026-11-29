@@ -1,0 +1,6 @@
+# HTTPS via the HTTP challenge: the server must be reachable on ports 80 and 443.
+{$FAULTLINE_DOMAIN} {
+	header Strict-Transport-Security "max-age=31536000"
+	encode zstd gzip
+	reverse_proxy faultline:8000
+}

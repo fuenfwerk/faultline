@@ -1,0 +1,102 @@
+#!/bin/sh
+# Creates a CycloneDX SBOM with syft and uploads it to Faultline.
+set -eu
+
+usage() {
+	cat <<'USAGE'
+Usage: faultline-sbom [SOURCE]
+
+Creates a CycloneDX SBOM of SOURCE with syft and uploads it to Faultline.
+SOURCE is anything syft scans: dir:. (default), registry:IMAGE, docker-archive:FILE, ...
+
+Environment:
+  FAULTLINE_URL      base URL of Faultline, e.g. https://faultline.example.com (required)
+  FAULTLINE_PROJECT  <organization>/<project> (required; the project must exist)
+  FAULTLINE_TOKEN    API token from Settings -> API Tokens (required)
+  FAULTLINE_VERSION  version name; default in GitLab CI and GitHub Actions: the tag,
+                     otherwise <branch>-<short commit>
+  FAULTLINE_LATEST   true or false: make this version the latest one (default: true)
+  FAULTLINE_SBOM     also keep the SBOM at this path
+
+In GitLab CI, registry:$CI_REGISTRY_IMAGE/... is read with the job's registry credentials
+unless SYFT_REGISTRY_AUTH_* is set.
+USAGE
+}
+
+die() {
+	echo "faultline-sbom: $*" >&2
+	exit 1
+}
+
+case "${1:-}" in
+-h | --help)
+	usage
+	exit 0
+	;;
+esac
+[ $# -le 1 ] || die "expected at most one SOURCE (see --help)"
+source="${1:-dir:.}"
+
+: "${FAULTLINE_URL:?is required (see --help)}"
+: "${FAULTLINE_PROJECT:?is required as <organization>/<project> (see --help)}"
+: "${FAULTLINE_TOKEN:?is required (see --help)}"
+case "$FAULTLINE_PROJECT" in
+*/*/* | /* | */ | *[!A-Za-z0-9._/-]*) die "FAULTLINE_PROJECT must be <organization>/<project>" ;;
+*/*) ;;
+*) die "FAULTLINE_PROJECT must be <organization>/<project>" ;;
+esac
+latest="${FAULTLINE_LATEST:-true}"
+case "$latest" in
+true | false) ;;
+*) die "FAULTLINE_LATEST must be true or false" ;;
+esac
+
+version="${FAULTLINE_VERSION:-}"
+if [ -z "$version" ]; then
+	if [ -n "${CI_COMMIT_TAG:-}" ]; then
+		version="$CI_COMMIT_TAG"
+	elif [ -n "${CI_COMMIT_REF_NAME:-}" ] && [ -n "${CI_COMMIT_SHORT_SHA:-}" ]; then
+		version="$CI_COMMIT_REF_NAME-$CI_COMMIT_SHORT_SHA"
+	elif [ "${GITHUB_REF_TYPE:-}" = tag ]; then
+		version="$GITHUB_REF_NAME"
+	elif [ -n "${GITHUB_REF_NAME:-}" ] && [ -n "${GITHUB_SHA:-}" ]; then
+		version="$GITHUB_REF_NAME-$(printf %s "$GITHUB_SHA" | cut -c1-8)"
+	else
+		die "FAULTLINE_VERSION is required outside GitLab CI and GitHub Actions"
+	fi
+fi
+
+case "$source" in
+registry:*)
+	if [ -z "${SYFT_REGISTRY_AUTH_AUTHORITY:-}" ] && [ -n "${CI_REGISTRY:-}" ] && [ -n "${CI_REGISTRY_PASSWORD:-}" ]; then
+		export SYFT_REGISTRY_AUTH_AUTHORITY="$CI_REGISTRY"
+		export SYFT_REGISTRY_AUTH_USERNAME="$CI_REGISTRY_USER"
+		export SYFT_REGISTRY_AUTH_PASSWORD="$CI_REGISTRY_PASSWORD"
+	fi
+	;;
+esac
+
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+
+echo "faultline-sbom: scanning $source"
+syft scan "$source" --source-name "${FAULTLINE_PROJECT#*/}" --source-version "$version" -o "cyclonedx-json=$work/sbom.json"
+if [ -n "${FAULTLINE_SBOM:-}" ]; then
+	cp "$work/sbom.json" "$FAULTLINE_SBOM"
+fi
+gzip -9 "$work/sbom.json"
+
+url="${FAULTLINE_URL%/}/api/0/projects/$FAULTLINE_PROJECT/sbom/?version=$(jq -rn --arg v "$version" '$v | @uri')&latest=$latest"
+echo "faultline-sbom: uploading version $version to $FAULTLINE_PROJECT"
+status="$(curl -sS -o "$work/response.json" -w '%{http_code}' -X POST "$url" \
+	-H "Authorization: Bearer $FAULTLINE_TOKEN" \
+	-H "Content-Type: application/json" \
+	--data-binary "@$work/sbom.json.gz")" || die "upload failed"
+case "$status" in
+2??) ;;
+*) die "upload failed with HTTP $status: $(jq -r '.detail // empty' "$work/response.json" 2>/dev/null || head -c 500 "$work/response.json")" ;;
+esac
+
+jq -r '"faultline-sbom: \(.sbom.version): \(.sbom.components) components, \(.vulnerabilities) vulnerabilities (\(.new) new)"
+	+ (if (.pendingEcosystems | length) > 0 then ", still loading advisories for " + (.pendingEcosystems | join(", ")) else "" end)
+	+ "\n\(.url)"' "$work/response.json"

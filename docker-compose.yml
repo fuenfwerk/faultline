@@ -1,0 +1,63 @@
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: faultline
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-faultline}
+      POSTGRES_DB: faultline
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U faultline -d faultline"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  faultline:
+    build: .
+    image: faultline:latest
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "${FAULTLINE_PORT:-8686}:8000"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      FAULTLINE_DATABASE_URL: postgres://faultline:${POSTGRES_PASSWORD:-faultline}@db:5432/faultline?sslmode=disable
+      FAULTLINE_BASE_URL: ${FAULTLINE_BASE_URL:-http://localhost:8686}
+      FAULTLINE_ADMIN_EMAIL: ${FAULTLINE_ADMIN_EMAIL:-}
+      FAULTLINE_ADMIN_PASSWORD: ${FAULTLINE_ADMIN_PASSWORD:-}
+      FAULTLINE_DEMO_DATA: ${FAULTLINE_DEMO_DATA:-false}
+    volumes:
+      - spool:/var/lib/faultline/spool
+
+  # Optional HTTPS in front of Faultline: COMPOSE_PROFILES=caddy (see SETUP.md).
+  caddy:
+    image: ${CADDY_IMAGE:-caddy:2}
+    profiles: ["caddy"]
+    restart: unless-stopped
+    depends_on:
+      - faultline
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      FAULTLINE_DOMAIN: ${FAULTLINE_DOMAIN:-}
+      TSIG_KEY_NAME: ${TSIG_KEY_NAME:-}
+      TSIG_KEY: ${TSIG_KEY:-}
+      TSIG_SERVER: ${TSIG_SERVER:-}
+    volumes:
+      - ./deploy/caddy/${CADDYFILE:-Caddyfile}:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+volumes:
+  db-data:
+  spool:
+  caddy-data:
+  caddy-config:
