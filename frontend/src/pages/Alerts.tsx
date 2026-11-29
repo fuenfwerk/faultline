@@ -384,6 +384,16 @@ function describeRule(r: Rule): string {
   return parts.join(" or ");
 }
 
+// Environment, event filters and throttling only apply to issue conditions; security
+// alerts go out once per vulnerability.
+function issueConditions(c: Rule["conditions"]) {
+  return !!(c.firstSeen || c.regression || c.reappeared || c.frequency || c.userFrequency || c.everyEvent);
+}
+
+function securityOnly(c: Rule["conditions"]) {
+  return !issueConditions(c) && !!(c.vulnerability || c.knownExploited);
+}
+
 function RulesTab({ canEdit }: { canEdit: boolean }) {
   const { api: orgApi } = useOrg();
   const projects = useProjects();
@@ -443,8 +453,8 @@ function RulesTab({ canEdit }: { canEdit: boolean }) {
                   <div className="font-medium">{r.name}</div>
                   <div className="text-xs text-muted">
                     When {describeRule(r)}
-                    {r.filters.levelMin && ` · level ≥ ${r.filters.levelMin}`}
-                    {r.environment && ` · env ${r.environment}`} · {r.projectIds.length ? projects.filter((p) => r.projectIds.includes(p.id)).map((p) => p.slug).join(", ") : "all projects"}
+                    {!securityOnly(r.conditions) && r.filters.levelMin && ` · level ≥ ${r.filters.levelMin}`}
+                    {!securityOnly(r.conditions) && r.environment && ` · env ${r.environment}`} · {r.projectIds.length ? projects.filter((p) => r.projectIds.includes(p.id)).map((p) => p.slug).join(", ") : "all projects"}
                   </div>
                 </div>
                 <div className="flex flex-wrap gap-1">
@@ -534,6 +544,7 @@ function RuleEditor({ rule, projects, channels, onClose, onSaved }: { rule: Rule
   const setC = (patch: Partial<Rule["conditions"]>) => setR({ ...r, conditions: { ...c, ...patch } });
   const toggleId = (list: number[], id: number) => (list.includes(id) ? list.filter((x) => x !== id) : [...list, id]);
   const tags = r.filters.tags ?? [];
+  const onlySecurity = securityOnly(c);
 
   async function save() {
     setError(null);
@@ -585,10 +596,12 @@ function RuleEditor({ rule, projects, channels, onClose, onSaved }: { rule: Rule
             </Chip>
           ))}
         </div>
-        <div className="flex items-center gap-2 text-sm">
-          <span className="text-muted">Environment</span>
-          <Dropdown value={r.environment} onChange={(v) => setR({ ...r, environment: v })} options={[{ value: "", label: "Any environment" }, ...(envs.data ?? []).map((e) => ({ value: e, label: e }))]} />
-        </div>
+        {!onlySecurity && (
+          <div className="flex items-center gap-2 text-sm">
+            <span className="text-muted">Environment</span>
+            <Dropdown value={r.environment} onChange={(v) => setR({ ...r, environment: v })} options={[{ value: "", label: "Any environment" }, ...(envs.data ?? []).map((e) => ({ value: e, label: e }))]} />
+          </div>
+        )}
       </div>
 
       <div className={section}>
@@ -651,46 +664,48 @@ function RuleEditor({ rule, projects, channels, onClose, onSaved }: { rule: Rule
         )}
       </div>
 
-      <div className={section}>
-        <div className="text-xs font-semibold uppercase tracking-wide text-faint">If the event matches</div>
-        <div className="flex items-center gap-2 text-sm">
-          <span className="text-muted">Level at least</span>
-          <Dropdown
-            value={r.filters.levelMin}
-            onChange={(v) => setR({ ...r, filters: { ...r.filters, levelMin: v } })}
-            options={[
-              { value: "", label: "any level" },
-              { value: "info", label: "info" },
-              { value: "warning", label: "warning" },
-              { value: "error", label: "error" },
-              { value: "fatal", label: "fatal" },
-            ]}
-          />
-        </div>
-        {tags.map((t, i) => (
-          <div key={i} className="flex flex-wrap items-center gap-2">
-            <Input className="h-8 w-36" placeholder="tag key" value={t.key} onChange={(e) => setR({ ...r, filters: { ...r.filters, tags: tags.map((x, j) => (j === i ? { ...x, key: e.target.value } : x)) } })} />
+      {!onlySecurity && (
+        <div className={section}>
+          <div className="text-xs font-semibold uppercase tracking-wide text-faint">If the event matches</div>
+          <div className="flex items-center gap-2 text-sm">
+            <span className="text-muted">Level at least</span>
             <Dropdown
-              value={t.op || "eq"}
-              onChange={(v) => setR({ ...r, filters: { ...r.filters, tags: tags.map((x, j) => (j === i ? { ...x, op: v } : x)) } })}
+              value={r.filters.levelMin}
+              onChange={(v) => setR({ ...r, filters: { ...r.filters, levelMin: v } })}
               options={[
-                { value: "eq", label: "equals" },
-                { value: "ne", label: "does not equal" },
-                { value: "contains", label: "contains" },
-                { value: "not_contains", label: "does not contain" },
-                { value: "starts_with", label: "starts with" },
+                { value: "", label: "any level" },
+                { value: "info", label: "info" },
+                { value: "warning", label: "warning" },
+                { value: "error", label: "error" },
+                { value: "fatal", label: "fatal" },
               ]}
             />
-            <Input className="h-8 w-40" placeholder="value" value={t.value} onChange={(e) => setR({ ...r, filters: { ...r.filters, tags: tags.map((x, j) => (j === i ? { ...x, value: e.target.value } : x)) } })} />
-            <button type="button" className="text-faint hover:text-danger cursor-pointer" onClick={() => setR({ ...r, filters: { ...r.filters, tags: tags.filter((_, j) => j !== i) } })}>
-              <Trash2 className="size-4" />
-            </button>
           </div>
-        ))}
-        <button type="button" className="text-sm font-medium text-primary hover:underline cursor-pointer" onClick={() => setR({ ...r, filters: { ...r.filters, tags: [...tags, { key: "", op: "eq", value: "" }] } })}>
-          + Add tag filter
-        </button>
-      </div>
+          {tags.map((t, i) => (
+            <div key={i} className="flex flex-wrap items-center gap-2">
+              <Input className="h-8 w-36" placeholder="tag key" value={t.key} onChange={(e) => setR({ ...r, filters: { ...r.filters, tags: tags.map((x, j) => (j === i ? { ...x, key: e.target.value } : x)) } })} />
+              <Dropdown
+                value={t.op || "eq"}
+                onChange={(v) => setR({ ...r, filters: { ...r.filters, tags: tags.map((x, j) => (j === i ? { ...x, op: v } : x)) } })}
+                options={[
+                  { value: "eq", label: "equals" },
+                  { value: "ne", label: "does not equal" },
+                  { value: "contains", label: "contains" },
+                  { value: "not_contains", label: "does not contain" },
+                  { value: "starts_with", label: "starts with" },
+                ]}
+              />
+              <Input className="h-8 w-40" placeholder="value" value={t.value} onChange={(e) => setR({ ...r, filters: { ...r.filters, tags: tags.map((x, j) => (j === i ? { ...x, value: e.target.value } : x)) } })} />
+              <button type="button" className="text-faint hover:text-danger cursor-pointer" onClick={() => setR({ ...r, filters: { ...r.filters, tags: tags.filter((_, j) => j !== i) } })}>
+                <Trash2 className="size-4" />
+              </button>
+            </div>
+          ))}
+          <button type="button" className="text-sm font-medium text-primary hover:underline cursor-pointer" onClick={() => setR({ ...r, filters: { ...r.filters, tags: [...tags, { key: "", op: "eq", value: "" }] } })}>
+            + Add tag filter
+          </button>
+        </div>
+      )}
 
       <div className={section}>
         <div className="text-xs font-semibold uppercase tracking-wide text-faint">Then notify</div>
@@ -711,22 +726,26 @@ function RuleEditor({ rule, projects, channels, onClose, onSaved }: { rule: Rule
             ))}
           </div>
         )}
-        <div className="flex items-center gap-2 pt-1 text-sm">
-          <span className="text-muted">At most once per issue every</span>
-          <Dropdown
-            value={String(r.throttleMinutes)}
-            onChange={(v) => setR({ ...r, throttleMinutes: Number(v) })}
-            options={[
-              { value: "0", label: "— (no throttling)" },
-              { value: "5", label: "5 minutes" },
-              { value: "30", label: "30 minutes" },
-              { value: "60", label: "1 hour" },
-              { value: "180", label: "3 hours" },
-              { value: "1440", label: "24 hours" },
-              { value: "10080", label: "1 week" },
-            ]}
-          />
-        </div>
+        {onlySecurity ? (
+          <p className="pt-1 text-sm text-muted">Each vulnerability is reported once, as soon as it is found.</p>
+        ) : (
+          <div className="flex items-center gap-2 pt-1 text-sm">
+            <span className="text-muted">At most once per issue every</span>
+            <Dropdown
+              value={String(r.throttleMinutes)}
+              onChange={(v) => setR({ ...r, throttleMinutes: Number(v) })}
+              options={[
+                { value: "0", label: "— (no throttling)" },
+                { value: "5", label: "5 minutes" },
+                { value: "30", label: "30 minutes" },
+                { value: "60", label: "1 hour" },
+                { value: "180", label: "3 hours" },
+                { value: "1440", label: "24 hours" },
+                { value: "10080", label: "1 week" },
+              ]}
+            />
+          </div>
+        )}
       </div>
     </Modal>
   );
