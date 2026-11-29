@@ -1,20 +1,40 @@
+# One grouped pull request per ecosystem and week, minor and patch updates only. Major versions are updated
+# deliberately: the ignore rules also hold back security updates that need a new major version, but Dependabot
+# alerts still report the vulnerability.
 version: 2
 updates:
   - package-ecosystem: gomod
     directory: /backend
     schedule: { interval: weekly }
     groups:
-      go: { patterns: ["*"] }
+      go: { patterns: ["*"], update-types: [minor, patch] }
+    ignore:
+      - dependency-name: "*"
+        update-types: [version-update:semver-major]
   - package-ecosystem: npm
     directory: /frontend
     schedule: { interval: weekly }
     groups:
       npm: { patterns: ["*"], update-types: [minor, patch] }
+    ignore:
+      - dependency-name: "*"
+        update-types: [version-update:semver-major]
   - package-ecosystem: docker
     directories: [/, /sbom]
     schedule: { interval: weekly }
+    groups:
+      docker: { patterns: ["*"], update-types: [minor, patch] }
+    ignore:
+      - dependency-name: "*"
+        update-types: [version-update:semver-major]
+      # Go and Node versions follow go.mod and the test workflow, not the newest image.
+      - dependency-name: golang
+      - dependency-name: node
   - package-ecosystem: github-actions
     directory: /
     schedule: { interval: weekly }
     groups:
-      actions: { patterns: ["*"] }
+      actions: { patterns: ["*"], update-types: [minor, patch] }
+    ignore:
+      - dependency-name: "*"
+        update-types: [version-update:semver-major]
