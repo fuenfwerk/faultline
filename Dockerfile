@@ -7,7 +7,7 @@ RUN npm ci --no-audit --no-fund
 COPY frontend/ ./
 RUN npm run build
 
-FROM --platform=$BUILDPLATFORM golang:1.26-alpine AS api
+FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS api
 ARG TARGETOS TARGETARCH
 ARG VERSION=dev
 WORKDIR /src
