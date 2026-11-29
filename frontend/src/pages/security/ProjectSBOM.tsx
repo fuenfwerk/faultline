@@ -65,6 +65,7 @@ export default function ProjectSBOM({ project, admin }: { project: Project; admi
     gitlab: `sbom:
   stage: test
   image: ghcr.io/fuenfwerk/faultline-sbom:latest
+  services: []   # no docker:dind or other pipeline-wide services for this job
   variables:
     FAULTLINE_URL: ${baseUrl}
     FAULTLINE_PROJECT: ${org.slug}/${project.slug}

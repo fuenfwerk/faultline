@@ -97,6 +97,7 @@ defaults to the tag, otherwise `<branch>-<short commit>`. `faultline-sbom --help
 # GitLab CI
 sbom:
   image: ghcr.io/fuenfwerk/faultline-sbom:latest
+  services: []                                                           # no pipeline-wide services such as docker:dind
   variables:
     FAULTLINE_URL: https://faultline.example.com
     FAULTLINE_PROJECT: acme/web
