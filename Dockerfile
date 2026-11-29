@@ -16,7 +16,7 @@ RUN go mod download
 COPY backend/ ./
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" -o /out/faultline ./cmd/faultline
 
-FROM alpine:3.22
+FROM alpine:3.24
 RUN apk add --no-cache ca-certificates tzdata wget && adduser -D -H -u 10001 faultline \
     && mkdir -p /var/lib/faultline/spool && chown -R faultline /var/lib/faultline
 WORKDIR /app
