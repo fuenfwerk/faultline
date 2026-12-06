@@ -1,19 +1,22 @@
 import { useMemo } from "react";
 import { Link } from "react-router";
 import { ChevronLeft, ChevronRight, ShieldCheck } from "lucide-react";
-import { useApi, useQueryState } from "../../lib/hooks";
+import { useApi, useProjects, useQueryState } from "../../lib/hooks";
 import { useOrg } from "../../lib/org";
 import { timeAgo } from "../../lib/format";
 import { percent, priorities, vulnStates, type VulnItem } from "../../lib/security";
 import { Button, Card, Empty, ErrorBox, Input, Loading, PageHeader, Segmented } from "../../components/ui";
 import Dropdown from "../../components/Dropdown";
 import ProjectSelect from "../../components/ProjectSelect";
+import ProjectAvatar from "../../components/ProjectAvatar";
 import { ExploitBadges, PriorityBadge, SecurityTabs, SeverityBadge, StateBadge } from "../../components/security";
 
 const PAGE = 50;
 
 export default function Vulnerabilities() {
   const { to, api: orgApi } = useOrg();
+  const projects = useProjects();
+  const projectsById = useMemo(() => new Map(projects.map((p) => [p.id, p])), [projects]);
   const [project, setProject] = useQueryState("project");
   const [status, setStatus] = useQueryState("status", "open");
   const [severity, setSeverity] = useQueryState("severity");
@@ -100,12 +103,12 @@ export default function Vulnerabilities() {
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-line text-left text-xs text-muted">
+                  <th className="w-0 py-2 pl-4" aria-label="Project" />
                   <th className="px-4 py-2 font-medium">Vulnerability</th>
                   <th className="px-4 py-2 font-medium">Package</th>
                   <th className="hidden px-4 py-2 text-right font-medium md:table-cell" title="Probability of exploitation within 30 days (FIRST EPSS)">
                     EPSS
                   </th>
-                  <th className="hidden px-4 py-2 font-medium lg:table-cell">Project</th>
                   <th className="px-4 py-2 font-medium">Status</th>
                 </tr>
               </thead>
@@ -114,6 +117,14 @@ export default function Vulnerabilities() {
                   const fix = v.components.find((c) => c.fixedIn)?.fixedIn;
                   return (
                     <tr key={v.id} className="align-top transition hover:bg-surface-2/60">
+                      <td className="py-3 pl-4">
+                        <span className="flex shrink-0" title={v.projectName}>
+                          <ProjectAvatar
+                            project={{ slug: v.projectSlug, name: v.projectName, logoVersion: projectsById.get(v.projectId)?.logoVersion ?? 0 }}
+                            className="size-6 rounded-md text-[10px]"
+                          />
+                        </span>
+                      </td>
                       <td className="max-w-md px-4 py-3">
                         <Link to={to(`/security/vulnerabilities/${v.id}`)} className="block">
                           <div className="flex flex-wrap items-center gap-1.5">
@@ -146,7 +157,6 @@ export default function Vulnerabilities() {
                       <td className="hidden px-4 py-3 text-right tabular-nums md:table-cell" title={v.epssPercentile != null ? `higher than ${percent(v.epssPercentile, 0)} of all CVEs` : undefined}>
                         {percent(v.epss)}
                       </td>
-                      <td className="hidden px-4 py-3 lg:table-cell">{v.projectName}</td>
                       <td className="px-4 py-3">
                         <StateBadge state={v.state} active={v.active} />
                         <div className="mt-1 text-xs text-muted" title={priorities[v.priority].description}>

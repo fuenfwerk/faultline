@@ -1,10 +1,12 @@
 import { useState, type FormEvent } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
-import { FolderKanban, Plus } from "lucide-react";
+import { Activity, Bug, FolderKanban, Package, Plus, Search, ShieldAlert, ShieldCheck, ShieldOff } from "lucide-react";
 import { api, atLeast, type Project, type Team } from "../lib/api";
 import { useOrg } from "../lib/org";
-import { invalidateProjects, useApi } from "../lib/hooks";
-import { timeAgo } from "../lib/format";
+import { invalidateProjects, useApi, useQueryState } from "../lib/hooks";
+import { cn, compact, timeAgo } from "../lib/format";
+import type { SBOMSource, Severity } from "../lib/security";
+import { SBOMVersionName, SeverityBar, severityLabel } from "../components/security";
 import Dropdown from "../components/Dropdown";
 import ProjectAvatar from "../components/ProjectAvatar";
 import { Button, Card, Empty, ErrorBox, Field, Input, Loading, Modal, PageHeader } from "../components/ui";
@@ -34,14 +36,89 @@ export function platformName(p: string) {
   return platforms.find(([id]) => id === p)?.[1] ?? (p || "—");
 }
 
+type ProjectStats = { id: number; unresolved: number; events24h: number };
+
+type SBOMSummary = { version: string; source: SBOMSource; uploadedAt: string; components: number; kev: number } & Record<Severity, number>;
+
+const severities: Severity[] = ["critical", "high", "medium", "low", "unknown"];
+const severityText: Record<Severity, string> = {
+  critical: "text-sev-critical",
+  high: "text-sev-high",
+  medium: "text-sev-medium",
+  low: "text-sev-low",
+  unknown: "text-sev-unknown",
+};
+
+/** One line on a project card: what the project's SBOM says, or that it has none. */
+function SBOMLine({ sbom, passive }: { sbom?: SBOMSummary | null; passive: boolean }) {
+  if (!sbom)
+    return passive ? (
+      <div className="flex items-center gap-1.5 text-xs text-muted" title="Packages from error events become an SBOM within a few minutes.">
+        <Activity className="size-3.5 shrink-0" /> Collecting packages from events
+      </div>
+    ) : (
+      <div className="flex items-center gap-1.5 text-xs text-faint">
+        <ShieldOff className="size-3.5 shrink-0" /> No SBOM
+      </div>
+    );
+  const open = severities.reduce((a, s) => a + sbom[s], 0);
+  const worst = severities.find((s) => sbom[s] > 0);
+  const counts = severities.filter((s) => sbom[s] > 0 && s !== "unknown").slice(0, 2);
+  return (
+    <div className="space-y-1.5">
+      <div className="flex items-center justify-between gap-3 text-xs">
+        {open > 0 && worst ? (
+          <span className="flex min-w-0 items-center gap-1.5" title={severities.map((s) => `${sbom[s]} ${severityLabel[s].toLowerCase()}`).join(", ")}>
+            <ShieldAlert className={cn("size-3.5 shrink-0", severityText[worst])} />
+            <span className="font-medium text-fg">
+              {compact(open)} vulnerabilit{open === 1 ? "y" : "ies"}
+            </span>
+            <span className="truncate text-muted">
+              {counts.map((s) => `${sbom[s]} ${s}`).join(" · ")}
+              {sbom.kev > 0 && ` · ${sbom.kev} exploited`}
+            </span>
+          </span>
+        ) : (
+          <span className="flex items-center gap-1.5 text-ok">
+            <ShieldCheck className="size-3.5 shrink-0" /> No known vulnerabilities
+          </span>
+        )}
+        <span className="flex shrink-0 items-center gap-1 text-muted" title="Packages in the latest SBOM">
+          <Package className="size-3.5" />
+          {compact(sbom.components)} package{sbom.components === 1 ? "" : "s"}
+        </span>
+      </div>
+      {open > 0 && <SeverityBar counts={sbom} className="h-1.5" />}
+      <div className="text-[11px] text-faint">
+        SBOM <SBOMVersionName version={sbom.version} source={sbom.source} /> · {timeAgo(sbom.uploadedAt)}
+      </div>
+    </div>
+  );
+}
+
 export default function Projects() {
   const { org, to, api: orgApi } = useOrg();
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
   const { data, error, loading } = useApi<Project[]>(orgApi("/projects"));
   const teams = useApi<Team[]>(orgApi("/teams"));
+  const stats = useApi<{ projects: ProjectStats[] }>(orgApi("/overview"));
+  const security = useApi<{ id: number; sbom: SBOMSummary | null }[]>(orgApi("/security/projects"));
+  const statsById = new Map(stats.data?.projects.map((p) => [p.id, p]));
+  const sbomById = new Map(security.data?.map((p) => [p.id, p.sbom]));
   const canAdmin = atLeast(org.role, "admin");
   const open = params.get("new") === "1" && canAdmin;
+  const [query, setQuery] = useQueryState("q");
+  const q = query.trim().toLowerCase();
+  const shown = (data ?? []).filter((p) => !q || [p.name, p.slug, platformName(p.platform), ...p.teams.map((t) => t.slug)].some((v) => v.toLowerCase().includes(q)));
+  // Opening and closing the dialog keeps the search.
+  const setNew = (on: boolean) =>
+    setParams((prev) => {
+      const n = new URLSearchParams(prev);
+      if (on) n.set("new", "1");
+      else n.delete("new");
+      return n;
+    });
   const [form, setForm] = useState({ name: "", platform: "javascript", teamIds: [] as number[] });
   const [busy, setBusy] = useState(false);
   const [createError, setCreateError] = useState<unknown>(null);
@@ -68,7 +145,7 @@ export default function Projects() {
         subtitle="Each project has its own DSN. Point any Sentry SDK at it."
         actions={
           canAdmin && (
-            <Button variant="primary" onClick={() => setParams({ new: "1" })}>
+            <Button variant="primary" onClick={() => setNew(true)}>
               <Plus className="size-4" /> New project
             </Button>
           )
@@ -84,41 +161,64 @@ export default function Projects() {
           </Empty>
         </Card>
       ) : (
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {data.map((p) => (
-            <Link key={p.id} to={to(`/projects/${p.slug}`)} className="group rounded-xl border border-line bg-surface p-5 transition hover:border-primary/50 hover:shadow-lg hover:shadow-primary/5">
-              <div className="flex items-center gap-3">
-                <ProjectAvatar project={p} className="size-10 text-sm" />
-                <div className="min-w-0">
-                  <div className="truncate font-semibold group-hover:text-primary">{p.name}</div>
-                  <div className="text-xs text-muted">{platformName(p.platform)}</div>
+        <>
+          <div className="relative mb-4">
+            <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-faint" />
+            <Input className="w-full pl-9" placeholder="Search projects by name, slug, platform or team…" value={query} onChange={(e) => setQuery(e.target.value)} />
+          </div>
+          {shown.length === 0 && (
+            <Card>
+              <Empty icon={<Search className="size-5" />} title="No project matches">
+                Nothing found for “{query.trim()}”.
+              </Empty>
+            </Card>
+          )}
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {shown.map((p) => (
+              <Link key={p.id} to={to(`/projects/${p.slug}`)} className="group rounded-xl border border-line bg-surface p-5 transition hover:border-primary/50 hover:shadow-lg hover:shadow-primary/5">
+                <div className="flex items-center gap-3">
+                  <ProjectAvatar project={p} className="size-10 text-sm" />
+                  <div className="min-w-0">
+                    <div className="truncate font-semibold group-hover:text-primary">{p.name}</div>
+                    <div className="text-xs text-muted">{platformName(p.platform)}</div>
+                  </div>
                 </div>
-              </div>
-              <div className="mt-4 flex flex-wrap gap-1">
-                {p.teams.map((t) => (
-                  <span key={t.id} className="rounded-md bg-surface-2 px-1.5 py-0.5 text-[11px] text-muted">
-                    #{t.slug}
+                <div className="mt-4 flex flex-wrap gap-1">
+                  {p.teams.map((t) => (
+                    <span key={t.id} className="rounded-md bg-surface-2 px-1.5 py-0.5 text-[11px] text-muted">
+                      #{t.slug}
+                    </span>
+                  ))}
+                </div>
+                <div className="mt-4 space-y-3 border-t border-line pt-3">
+                  {statsById.has(p.id) && (
+                    <div className="flex items-center gap-1.5 text-xs text-muted">
+                      <Bug className="size-3.5 shrink-0" />
+                      <span className={cn(statsById.get(p.id)!.unresolved > 0 && "font-medium text-fg")}>{compact(statsById.get(p.id)!.unresolved)} unresolved</span>
+                      <span>· {compact(statsById.get(p.id)!.events24h)} events (24h)</span>
+                    </div>
+                  )}
+                  {security.data && <SBOMLine sbom={sbomById.get(p.id)} passive={p.passiveSbom} />}
+                </div>
+                <div className="mt-3 flex justify-between text-xs text-muted">
+                  <span className="font-mono">
+                    id {p.id} · {p.slug}
                   </span>
-                ))}
-              </div>
-              <div className="mt-3 flex justify-between text-xs text-muted">
-                <span className="font-mono">
-                  id {p.id} · {p.slug}
-                </span>
-                <span>created {timeAgo(p.createdAt)}</span>
-              </div>
-            </Link>
-          ))}
-        </div>
+                  <span>created {timeAgo(p.createdAt)}</span>
+                </div>
+              </Link>
+            ))}
+          </div>
+        </>
       )}
 
       <Modal
         open={open}
-        onClose={() => setParams({})}
+        onClose={() => setNew(false)}
         title="Create project"
         footer={
           <>
-            <Button variant="ghost" onClick={() => setParams({})}>
+            <Button variant="ghost" onClick={() => setNew(false)}>
               Cancel
             </Button>
             <Button variant="primary" type="submit" form="create-project" loading={busy}>

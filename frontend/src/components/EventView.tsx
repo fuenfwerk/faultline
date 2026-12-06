@@ -2,7 +2,7 @@ import { useState, type ReactNode } from "react";
 import { ChevronDown, ChevronRight, Download, Paperclip } from "lucide-react";
 import type { Attachment, Json } from "../lib/api";
 import { bytes, cn, fmtDate } from "../lib/format";
-import { Badge, Card, CardHeader, KV, Segmented } from "./ui";
+import { Badge, Card, CardHeader, Input, KV, Segmented } from "./ui";
 
 type Frame = {
   filename?: string;
@@ -253,6 +253,37 @@ function Request({ req }: { req: Json }) {
   );
 }
 
+/** Installed packages the SDK reported in `modules` (name → version). */
+function Packages({ modules }: { modules: Record<string, unknown> }) {
+  const [filter, setFilter] = useState("");
+  const [all, setAll] = useState(false);
+  const entries = Object.entries(modules).sort(([a], [b]) => a.localeCompare(b));
+  const q = filter.trim().toLowerCase();
+  const matching = q ? entries.filter(([name]) => name.toLowerCase().includes(q)) : entries;
+  const shown = all || q ? matching : matching.slice(0, 20);
+  return (
+    <Section title={`Packages (${entries.length})`}>
+      {entries.length > 20 && <Input className="mb-3" placeholder="Filter packages" value={filter} onChange={(e) => setFilter(e.target.value)} />}
+      <div className="grid gap-x-8 sm:grid-cols-2">
+        {shown.map(([name, version]) => (
+          <div key={name} className="flex min-w-0 items-baseline justify-between gap-3 border-b border-line py-1.5 text-sm">
+            <span className="truncate font-mono" title={name}>
+              {name}
+            </span>
+            <span className="shrink-0 font-mono text-muted">{String(version)}</span>
+          </div>
+        ))}
+      </div>
+      {matching.length === 0 && <div className="text-sm text-muted">No package matches.</div>}
+      {!q && matching.length > shown.length && (
+        <button onClick={() => setAll(true)} className="mt-3 text-xs font-medium text-primary hover:underline cursor-pointer">
+          Show all {matching.length} packages
+        </button>
+      )}
+    </Section>
+  );
+}
+
 export function TagChips({ tags, onClick }: { tags: [string, string][]; onClick?: (k: string, v: string) => void }) {
   return (
     <div className="flex flex-wrap gap-1.5">
@@ -278,6 +309,7 @@ export default function EventView({ data, attachments = [] }: { data: Json; atta
   const message: string | undefined = data.logentry?.formatted;
   const contexts: Record<string, Json> = data.contexts ?? {};
   const tags: [string, string][] = data.tags ?? [];
+  const modules: Record<string, unknown> = data.modules && typeof data.modules === "object" && !Array.isArray(data.modules) ? data.modules : {};
 
   return (
     <div className="space-y-4">
@@ -317,6 +349,7 @@ export default function EventView({ data, attachments = [] }: { data: Json; atta
           </div>
         </Section>
       )}
+      {Object.keys(modules).length > 0 && <Packages modules={modules} />}
       {data.extra && Object.keys(data.extra).length > 0 && (
         <Section title="Additional Data">
           <KV data={data.extra} />

@@ -87,12 +87,15 @@ type alertMessage struct {
 	Release     string
 	Count       int64
 	Users       int64
-	URL         string
-	OrgID       int64
-	ProjectID   int64
-	IssueID     int64
-	EventID     string
-	Test        bool
+	// Context: a few tags of the event that say where it happened (URL,
+	// browser, OS, server ...), shown with the facts of every channel.
+	Context   [][2]string
+	URL       string
+	OrgID     int64
+	ProjectID int64
+	IssueID   int64
+	EventID   string
+	Test      bool
 	// Security alerts: facts replace the event fields, Vulnerability goes
 	// into webhook payloads instead of "issue".
 	Facts         [][2]string
@@ -119,7 +122,37 @@ func (m alertMessage) facts() [][2]string {
 	if m.Release != "" {
 		f = append(f, [2]string{"Release", m.Release})
 	}
+	f = append(f, m.Context...)
 	f = append(f, [2]string{"Events", strconv.FormatInt(m.Count, 10)}, [2]string{"Users", strconv.FormatInt(m.Users, 10)})
+	return f
+}
+
+// eventContext picks the tags of an event that help to judge an alert at a
+// glance; the stack trace and the rest stay behind the link.
+func eventContext(tags map[string]string) [][2]string {
+	var f [][2]string
+	add := func(label, v string) {
+		if v = strings.TrimSpace(v); v != "" {
+			f = append(f, [2]string{label, truncateRunes(v, 120)})
+		}
+	}
+	if tags["transaction"] != "" {
+		add("Transaction", tags["transaction"])
+	} else {
+		add("URL", tags["url"])
+	}
+	add("Browser", tags["browser"])
+	os := tags["os"]
+	if os == "" {
+		os = tags["client_os"]
+	}
+	add("OS", os)
+	add("Device", tags["device"])
+	add("Runtime", tags["runtime"])
+	add("Server", tags["server_name"])
+	if tags["handled"] == "no" {
+		add("Handled", "no")
+	}
 	return f
 }
 
@@ -243,20 +276,24 @@ func (s *Server) sendChannel(ctx context.Context, typ string, cfg map[string]any
 		if u == "" {
 			return errors.New("webhook URL missing")
 		}
-		fields := []map[string]any{}
-		for _, f := range m.facts() {
-			fields = append(fields, map[string]any{"type": "mrkdwn", "text": "*" + f[0] + "*\n" + f[1]})
+		text := fmt.Sprintf("*%s*\n<%s|%s>", slackEscape(m.Reason), m.URL, slackEscape(truncateRunes(m.Title, 250)))
+		if m.Culprit != "" {
+			text += "\n`" + strings.ReplaceAll(slackEscape(truncateRunes(m.Culprit, 300)), "`", "'") + "`"
 		}
+		blocks := []map[string]any{{"type": "section", "text": map[string]any{"type": "mrkdwn", "text": text}}}
+		// A section takes at most 10 fields; more facts go into further sections.
+		facts := m.facts()
+		for i := 0; i < len(facts); i += 10 {
+			fields := []map[string]any{}
+			for _, f := range facts[i:min(i+10, len(facts))] {
+				fields = append(fields, map[string]any{"type": "mrkdwn", "text": "*" + slackEscape(f[0]) + "*\n" + slackEscape(f[1])})
+			}
+			blocks = append(blocks, map[string]any{"type": "section", "fields": fields})
+		}
+		blocks = append(blocks, map[string]any{"type": "context", "elements": []map[string]any{{"type": "mrkdwn", "text": slackEscape(m.ShortID) + " · rule: " + slackEscape(m.RuleName)}}})
 		return s.postJSON(ctx, u, map[string]any{
-			"text": head,
-			"attachments": []map[string]any{{
-				"color": m.color(),
-				"blocks": []map[string]any{
-					{"type": "section", "text": map[string]any{"type": "mrkdwn", "text": fmt.Sprintf("*%s*\n<%s|%s>\n`%s`", m.Reason, m.URL, slackEscape(m.Title), slackEscape(m.Culprit))}},
-					{"type": "section", "fields": fields},
-					{"type": "context", "elements": []map[string]any{{"type": "mrkdwn", "text": m.ShortID + " · rule: " + slackEscape(m.RuleName)}}},
-				},
-			}},
+			"text":        head,
+			"attachments": []map[string]any{{"color": m.color(), "blocks": blocks}},
 		}, nil)
 
 	case "mattermost":
@@ -273,9 +310,11 @@ func (s *Server) sendChannel(ctx context.Context, typ string, cfg map[string]any
 			"attachments": []map[string]any{{
 				"fallback": head, "color": m.color(),
 				"title": truncateRunes(m.Title, 250), "title_link": m.URL,
-				"text":   "`" + strings.ReplaceAll(truncateRunes(m.Culprit, 300), "`", "'") + "`",
 				"fields": fields, "footer": m.ShortID + " · rule: " + m.RuleName,
 			}},
+		}
+		if m.Culprit != "" {
+			payload["attachments"].([]map[string]any)[0]["text"] = "`" + strings.ReplaceAll(truncateRunes(m.Culprit, 300), "`", "'") + "`"
 		}
 		if v := cfgString(cfg, "channel"); v != "" {
 			payload["channel"] = v
@@ -299,7 +338,7 @@ func (s *Server) sendChannel(ctx context.Context, typ string, cfg map[string]any
 			"body": []map[string]any{
 				{"type": "TextBlock", "text": m.Reason, "weight": "Bolder", "color": "Attention", "size": "Small"},
 				{"type": "TextBlock", "text": m.Title, "weight": "Bolder", "size": "Medium", "wrap": true},
-				{"type": "TextBlock", "text": m.Culprit, "isSubtle": true, "wrap": true, "fontType": "Monospace"},
+				{"type": "TextBlock", "text": m.Culprit, "isSubtle": true, "wrap": true, "fontType": "Monospace", "isVisible": m.Culprit != ""},
 				{"type": "FactSet", "facts": facts},
 			},
 			"actions": []map[string]any{{"type": "Action.OpenUrl", "title": "View in Faultline", "url": m.URL}},
@@ -315,15 +354,22 @@ func (s *Server) sendChannel(ctx context.Context, typ string, cfg map[string]any
 			return errors.New("webhook URL missing")
 		}
 		color, _ := strconv.ParseInt(strings.TrimPrefix(m.color(), "#"), 16, 64)
+		// Embed limits: 25 fields, values of 1 to 1024 characters.
 		fields := []map[string]any{}
 		for _, f := range m.facts() {
-			fields = append(fields, map[string]any{"name": f[0], "value": f[1], "inline": true})
+			if len(fields) < 25 && f[1] != "" {
+				fields = append(fields, map[string]any{"name": f[0], "value": truncateRunes(f[1], 1024), "inline": true})
+			}
+		}
+		desc := "**" + m.Reason + "**"
+		if m.Culprit != "" {
+			desc += "\n`" + strings.ReplaceAll(truncateRunes(m.Culprit, 200), "`", "'") + "`"
 		}
 		return s.postJSON(ctx, u, map[string]any{
 			"username": "Faultline",
 			"embeds": []map[string]any{{
-				"title": truncateRunes(m.Title, 250), "url": m.URL, "description": "**" + m.Reason + "**\n`" + truncateRunes(m.Culprit, 200) + "`",
-				"color": color, "fields": fields, "footer": map[string]string{"text": m.ShortID + " · " + m.RuleName},
+				"title": truncateRunes(m.Title, 250), "url": m.URL, "description": desc,
+				"color": color, "fields": fields, "footer": map[string]string{"text": truncateRunes(m.ShortID+" · "+m.RuleName, 2000)},
 			}},
 		}, nil)
 
@@ -333,8 +379,10 @@ func (s *Server) sendChannel(ctx context.Context, typ string, cfg map[string]any
 			return errors.New("bot token and chat id are required")
 		}
 		var b strings.Builder
-		fmt.Fprintf(&b, "<b>%s</b>\n<a href=\"%s\">%s</a>\n<code>%s</code>\n", html.EscapeString(m.Reason), html.EscapeString(m.URL),
-			html.EscapeString(m.Title), html.EscapeString(m.Culprit))
+		fmt.Fprintf(&b, "<b>%s</b>\n<a href=\"%s\">%s</a>\n", html.EscapeString(m.Reason), html.EscapeString(m.URL), html.EscapeString(m.Title))
+		if m.Culprit != "" {
+			fmt.Fprintf(&b, "<code>%s</code>\n", html.EscapeString(m.Culprit))
+		}
 		for _, f := range m.facts() {
 			fmt.Fprintf(&b, "%s: %s\n", f[0], html.EscapeString(f[1]))
 		}
@@ -356,7 +404,7 @@ func (s *Server) sendChannel(ctx context.Context, typ string, cfg map[string]any
 		form := url.Values{
 			"token": {token}, "user": {user}, "html": {"1"}, "priority": {prio},
 			"title":     {truncateRunes(m.Reason+" · "+m.Project, 250)},
-			"message":   {truncateRunes(fmt.Sprintf("<b>%s</b>\n%s\n%s", html.EscapeString(m.Title), html.EscapeString(m.Culprit), pushoverSummary(m)), 1000)},
+			"message":   {pushoverMessage(m)},
 			"url":       {m.URL},
 			"url_title": {"Open " + m.ShortID},
 		}
@@ -454,11 +502,22 @@ func (s *Server) sendChannel(ctx context.Context, typ string, cfg map[string]any
 	return fmt.Errorf("unknown channel type %q", typ)
 }
 
-func pushoverSummary(m alertMessage) string {
-	if m.Vulnerability != nil {
-		return m.Level
+// pushoverMessage is the body of a Pushover notification (HTML, at most
+// 1024 characters): title, culprit and the same facts as the other channels,
+// without the project, which is in the notification title.
+func pushoverMessage(m alertMessage) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "<b>%s</b>", html.EscapeString(truncateRunes(m.Title, 250)))
+	if m.Culprit != "" {
+		fmt.Fprintf(&b, "\n%s", html.EscapeString(truncateRunes(m.Culprit, 200)))
 	}
-	return fmt.Sprintf("%s · %d events", m.Level, m.Count)
+	b.WriteString("\n")
+	for _, f := range m.facts() {
+		if f[0] != "Project" {
+			fmt.Fprintf(&b, "\n%s: %s", f[0], html.EscapeString(f[1]))
+		}
+	}
+	return truncateRunes(b.String(), 1024)
 }
 
 func linkLabel(m alertMessage) string {

@@ -84,6 +84,79 @@ func TestTeamsAndDiscordPayloads(t *testing.T) {
 	}
 }
 
+// With the event context an alert can have more facts than a Slack section
+// takes (10); without a culprit no empty code span is sent.
+func TestPayloadLimitsAndNoCulprit(t *testing.T) {
+	m := sampleAlert
+	m.Culprit = ""
+	m.Context = eventContext(map[string]string{"url": "https://shop.example.com/a?b", "browser": "Chrome 131", "os": "Windows 11",
+		"device": "Pixel 9", "runtime": "node 22", "server_name": "web-1", "handled": "no"})
+	if n := len(m.facts()); n <= 10 {
+		t.Fatalf("only %d facts, the test needs more than 10", n)
+	}
+	url, hooks := newReceiver(t)
+	s := &Server{alertClient: newAlertClient(true)}
+	for _, typ := range []string{"slack", "mattermost", "discord"} {
+		if err := s.sendChannel(context.Background(), typ, map[string]any{"webhookUrl": url}, m); err != nil {
+			t.Fatal(typ, err)
+		}
+		body := string(receive(t, hooks).body)
+		if strings.Contains(body, "``") {
+			t.Errorf("%s: empty code span: %s", typ, body)
+		}
+		if typ == "slack" {
+			var p struct {
+				Attachments []struct {
+					Blocks []struct {
+						Type   string
+						Fields []any
+					}
+				}
+			}
+			json.Unmarshal([]byte(body), &p)
+			total := 0
+			for _, b := range p.Attachments[0].Blocks {
+				if len(b.Fields) > 10 {
+					t.Errorf("slack section with %d fields", len(b.Fields))
+				}
+				total += len(b.Fields)
+			}
+			if total != len(m.facts()) {
+				t.Errorf("slack shows %d of %d facts", total, len(m.facts()))
+			}
+		}
+	}
+}
+
+func TestEventContext(t *testing.T) {
+	got := eventContext(map[string]string{"url": "https://shop.example.com/checkout", "browser": "Chrome 131", "client_os": "iOS 18",
+		"server_name": "web-1", "handled": "no", "user": "id:42", "level": "error"})
+	want := [][2]string{{"URL", "https://shop.example.com/checkout"}, {"Browser", "Chrome 131"}, {"OS", "iOS 18"}, {"Server", "web-1"}, {"Handled", "no"}}
+	if !slices.Equal(got, want) {
+		t.Fatalf("context %v", got)
+	}
+	// The transaction names the route better than the URL; a handled error is the normal case.
+	got = eventContext(map[string]string{"transaction": "orders.create", "url": "https://api.example.com/orders", "handled": "yes"})
+	if !slices.Equal(got, [][2]string{{"Transaction", "orders.create"}}) {
+		t.Fatalf("context %v", got)
+	}
+}
+
+func TestPushoverMessage(t *testing.T) {
+	m := sampleAlert
+	m.Context = [][2]string{{"Browser", "Chrome 131"}}
+	got := pushoverMessage(m)
+	want := "<b>TypeError: x is &lt;undefined&gt;</b>\napp.js in `submit`\n\nLevel: error\nEnvironment: production\nRelease: 1.0\n" +
+		"Browser: Chrome 131\nEvents: 3\nUsers: 2"
+	if got != want {
+		t.Fatalf("message\n%s\nwant\n%s", got, want)
+	}
+	m.Title = strings.Repeat("x", 2000)
+	if n := len([]rune(pushoverMessage(m))); n > 1024 {
+		t.Fatalf("message has %d characters", n)
+	}
+}
+
 func TestChannelErrors(t *testing.T) {
 	s := &Server{alertClient: newAlertClient(true)}
 	ctx := context.Background()

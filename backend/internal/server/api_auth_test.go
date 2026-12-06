@@ -198,7 +198,11 @@ func TestUpdateMe(t *testing.T) {
 		t.Fatalf("updated %+v", got)
 	}
 	got = decode[User](t, e.call("PUT", "/ui-api/me", sess, map[string]any{"theme": "light"}))
-	if got.Name != "Maxine" || got.Theme != "light" {
+	if got.Name != "Maxine" || got.Theme != "light" || got.FullWidth {
+		t.Fatalf("partial update %+v", got)
+	}
+	got = decode[User](t, e.call("PUT", "/ui-api/me", sess, map[string]any{"fullWidth": true}))
+	if got.Theme != "light" || !got.FullWidth {
 		t.Fatalf("partial update %+v", got)
 	}
 
@@ -208,9 +212,10 @@ func TestUpdateMe(t *testing.T) {
 		}
 	}
 	var name, theme string
-	e.must(e.s.pool.QueryRow(context.Background(), `SELECT name, theme FROM users WHERE id=$1`, e.member.ID).Scan(&name, &theme))
-	if name != "Maxine" || theme != "light" {
-		t.Fatalf("stored %q %q", name, theme)
+	var fullWidth bool
+	e.must(e.s.pool.QueryRow(context.Background(), `SELECT name, theme, full_width FROM users WHERE id=$1`, e.member.ID).Scan(&name, &theme, &fullWidth))
+	if name != "Maxine" || theme != "light" || !fullWidth {
+		t.Fatalf("stored %q %q %v", name, theme, fullWidth)
 	}
 	var ownerName string
 	e.must(e.s.pool.QueryRow(context.Background(), `SELECT name FROM users WHERE id=$1`, e.owner.ID).Scan(&ownerName))

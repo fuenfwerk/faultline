@@ -111,9 +111,31 @@ sbom:
 Scanning the built image (`registry:…`) covers what actually runs: installed packages without dev dependencies plus
 the packages of the base image. In GitLab CI the job's registry credentials are used for `$CI_REGISTRY`.
 
+**Without uploads (passive SBOM):** Sentry SDKs send the application's installed packages with each error event
+(`modules`, name → version). Turned on per project (project settings → SBOM → *Derive an SBOM from events*, off by
+default), Faultline turns them into an SBOM, shown as *from events*, so the project gets findings without any CI
+setup. Turning it off removes that SBOM and the collected packages. It is not a complete inventory (only what the running process reports, no
+dependency graph, no licenses), so uploads stay the better source:
+
+- **Ecosystem** by event platform: `python` → PyPI, `node`/`javascript` → npm, `ruby` → RubyGems, `php` →
+  Packagist, `java` → Maven (`group:artifact`), `go` → Go, `elixir` → Hex, `rust` → crates.io, `dart` → Pub. .NET is
+  left out (its SDK reports assembly versions, not NuGet package versions), as are ranges (`^1.2`), `(devel)`,
+  `dev-main` and paths.
+- **Kept apart from uploads:** the derived SBOM is its own version (`events`, a name uploads cannot use) and is the
+  latest version only while the project has no uploaded SBOM. Any upload, even with `latest=false`, takes over;
+  deleting the last upload hands back to it. Its findings are still listed for comparison but drive no dashboards,
+  statistics or alerts while an upload is the latest. An admin can make it the latest version explicitly.
+- **Aging:** a package version counts as installed while it was seen in the last `FAULTLINE_PASSIVE_SBOM_DAYS`
+  days. Of several versions of one package, a version is dropped once another one was seen more than 24 h after
+  it (upgrade or rollback); versions seen side by side (two services in one project) stay until one goes quiet.
+  Deleting the derived SBOM also forgets the collected packages; it is rebuilt from new events.
+- **Ingest cost:** storing an event only fingerprints its `modules` in memory; an unchanged set is written at most
+  once an hour, in the background every 30 s. The SBOM is rebuilt every 5 minutes and analyzed only when the set of
+  packages changed.
+
 - **Sources:** a local mirror of [OSV](https://osv.dev) (Google; includes GitHub advisories, PyPA, Go, RustSec,
   Debian, Alpine, Ubuntu and malicious packages) for npm, Packagist, Go, PyPI, Maven, NuGet, RubyGems, crates.io,
-  Hex, Pub, Swift, GitHub Actions, Debian, Ubuntu and Alpine. Only ecosystems that occur in uploaded SBOMs are
+  Hex, Pub, Swift, GitHub Actions, Debian, Ubuntu and Alpine. Only ecosystems that occur in SBOMs (uploaded or from events) are
   downloaded, first as a full dump, then incrementally. **NVD** adds CVSS scores and descriptions, **FIRST EPSS** the
   probability of exploitation, **CISA KEV** known exploited vulnerabilities. Duplicates (GHSA, distribution advisory
   and CVE of the same flaw) count once.
@@ -135,6 +157,7 @@ the packages of the base image. In GitLab CI the job's registry credentials are 
 | `FAULTLINE_VULN_SYNC_HOURS` | `6` | Sync interval |
 | `FAULTLINE_NVD_API_KEY` | | Optional [NVD API key](https://nvd.nist.gov/developers/request-an-api-key); without it NVD data trickles in at ~100 CVEs per sync |
 | `FAULTLINE_OSV_URL` | OSV bucket | Mirror of `https://osv-vulnerabilities.storage.googleapis.com` |
+| `FAULTLINE_PASSIVE_SBOM_DAYS` | `14` | How long a package reported in events counts as installed; `0` turns the feature off for all projects |
 
 The first sync of npm downloads ~220 MB (mostly malicious-package entries); the mirror needs a few hundred MB in
 PostgreSQL per large ecosystem.

@@ -35,6 +35,7 @@ type User struct {
 	HasPassword bool       `json:"hasPassword"`
 	SSO         bool       `json:"sso"`
 	Theme       string     `json:"theme"`
+	FullWidth   bool       `json:"fullWidth"`
 	CreatedAt   time.Time  `json:"createdAt"`
 	LastLoginAt *time.Time `json:"lastLoginAt"`
 	ReadOnly    bool       `json:"-"` // authenticated with a read-only API token
@@ -48,11 +49,11 @@ type extraRow struct {
 
 func (r extraRow) Scan(dest ...any) error { return r.Row.Scan(append(dest, r.extra...)...) }
 
-const userColumns = `id, email, name, is_admin, is_active, password_hash IS NOT NULL, oidc_subject IS NOT NULL, theme, created_at, last_login_at`
+const userColumns = `id, email, name, is_admin, is_active, password_hash IS NOT NULL, oidc_subject IS NOT NULL, theme, full_width, created_at, last_login_at`
 
 func scanUser(row pgx.Row) (*User, error) {
 	u := &User{}
-	err := row.Scan(&u.ID, &u.Email, &u.Name, &u.IsAdmin, &u.IsActive, &u.HasPassword, &u.SSO, &u.Theme, &u.CreatedAt, &u.LastLoginAt)
+	err := row.Scan(&u.ID, &u.Email, &u.Name, &u.IsAdmin, &u.IsActive, &u.HasPassword, &u.SSO, &u.Theme, &u.FullWidth, &u.CreatedAt, &u.LastLoginAt)
 	return u, err
 }
 
@@ -109,14 +110,14 @@ func (s *Server) resolveUser(r *http.Request) (*User, bool) {
 		u, err := scanUser(extraRow{s.pool.QueryRow(ctx, `UPDATE api_tokens t SET last_used_at = now() FROM users u
 			WHERE t.token_hash = $1 AND u.id = t.user_id AND u.is_active
 			  AND (t.expires_at IS NULL OR t.expires_at > now()) AND (t.oauth_client_id IS NULL OR $2)
-			RETURNING u.id, u.email, u.name, u.is_admin, u.is_active, u.password_hash IS NOT NULL, u.oidc_subject IS NOT NULL, u.theme, u.created_at, u.last_login_at, t.read_only`,
+			RETURNING `+prefixed("u", userColumns)+`, t.read_only`,
 			hashToken(tok), r.URL.Path == "/mcp"), []any{&readOnly}})
 		if err == nil {
 			u.ReadOnly = readOnly
 			return u, true
 		}
 	} else if c, err := r.Cookie(sessionCookie); err == nil && c.Value != "" {
-		u, err := scanUser(s.pool.QueryRow(ctx, `SELECT u.id, u.email, u.name, u.is_admin, u.is_active, u.password_hash IS NOT NULL, u.oidc_subject IS NOT NULL, u.theme, u.created_at, u.last_login_at
+		u, err := scanUser(s.pool.QueryRow(ctx, `SELECT `+prefixed("u", userColumns)+`
 			FROM sessions s JOIN users u ON u.id = s.user_id
 			WHERE s.token_hash = $1 AND s.expires_at > now() AND u.is_active`, hashToken(c.Value)))
 		if err == nil {
@@ -569,8 +570,9 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleUpdateMe(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Name  *string
-		Theme *string
+		Name      *string
+		Theme     *string
+		FullWidth *bool
 	}
 	if err := readJSON(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request")
@@ -583,8 +585,8 @@ func (s *Server) handleUpdateMe(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "theme must be system, light or dark")
 		return
 	}
-	u, err := scanUser(s.pool.QueryRow(r.Context(), `UPDATE users SET name=COALESCE($2,name), theme=COALESCE($3,theme) WHERE id=$1 RETURNING `+userColumns,
-		currentUser(r).ID, in.Name, in.Theme))
+	u, err := scanUser(s.pool.QueryRow(r.Context(), `UPDATE users SET name=COALESCE($2,name), theme=COALESCE($3,theme), full_width=COALESCE($4,full_width) WHERE id=$1 RETURNING `+userColumns,
+		currentUser(r).ID, in.Name, in.Theme, in.FullWidth))
 	if err != nil {
 		s.serverError(w, err)
 		return

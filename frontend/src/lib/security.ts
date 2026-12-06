@@ -84,10 +84,14 @@ export type Advisory = {
   modified: string;
 };
 
+/** Where an SBOM comes from: uploaded, or derived from the modules SDKs report in events. */
+export type SBOMSource = "upload" | "events";
+
 export type Finding = {
   sbomId: number;
   version: string;
   latest: boolean;
+  source: SBOMSource;
   name: string;
   package: string;
   purl: string;
@@ -141,7 +145,7 @@ export type Sources = { feeds: FeedStatus[]; syncing: boolean; nvdApiKey: boolea
 export type SecurityOverview = {
   current: Metrics;
   trend: Metrics[];
-  projects: (Metrics & { id: number; slug: string; name: string; version: string | null; uploadedAt: string | null; series: number[] })[];
+  projects: (Metrics & { id: number; slug: string; name: string; version: string | null; source: SBOMSource | null; uploadedAt: string | null; series: number[] })[];
   top: VulnItem[];
   mttrHours: number | null;
   fixed30d: number;
@@ -155,6 +159,7 @@ export type SBOMVersion = {
   id: number;
   version: string;
   latest: boolean;
+  source: SBOMSource;
   format: string;
   tool: string;
   subject: string;
@@ -188,6 +193,7 @@ export type Component = {
   projectSlug: string;
   projectName: string;
   sbomVersion: string;
+  source: SBOMSource;
   vulns: number;
   maxSeverity: Severity | null;
 };

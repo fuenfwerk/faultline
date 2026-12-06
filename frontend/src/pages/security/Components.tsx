@@ -7,7 +7,7 @@ import type { Component } from "../../lib/security";
 import { Badge, Button, Card, Empty, ErrorBox, Input, Loading, PageHeader } from "../../components/ui";
 import Dropdown from "../../components/Dropdown";
 import ProjectSelect from "../../components/ProjectSelect";
-import { SecurityTabs, SeverityBadge } from "../../components/security";
+import { SBOMVersionName, SecurityTabs, SeverityBadge } from "../../components/security";
 
 const PAGE = 100;
 
@@ -139,7 +139,7 @@ export default function Components() {
                       )}
                     </td>
                     <td className="hidden px-4 py-2.5 text-muted lg:table-cell">
-                      {c.projectName} <span className="font-mono text-xs">{c.sbomVersion}</span>
+                      {c.projectName} <SBOMVersionName version={c.sbomVersion} source={c.source} className="text-xs" />
                     </td>
                   </tr>
                 ))}

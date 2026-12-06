@@ -227,7 +227,7 @@ export default function Layout() {
           <Logo className="size-6" />
           <span className="font-semibold">Faultline</span>
         </header>
-        <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
+        <main className={cn("mx-auto w-full flex-1 px-4 py-6 sm:px-6 lg:px-8 lg:py-8", !user.fullWidth && "max-w-7xl")}>
           <Outlet />
         </main>
         <LiveToasts />

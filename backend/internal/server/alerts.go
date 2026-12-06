@@ -280,7 +280,7 @@ func (s *Server) buildAlertMessage(ctx context.Context, r *AlertRule, ev ingest.
 	return alertMessage{
 		RuleName: r.Name, Reason: reason, Title: is.Title, Culprit: is.Culprit, ShortID: is.ShortID, Level: ev.Level,
 		Project: is.ProjectName, Environment: ev.Environment, Release: ev.Release, Count: is.Count, Users: is.UserCount,
-		URL: s.issueURL(ctx, is), OrgID: r.OrgID, ProjectID: is.ProjectID, IssueID: is.ID, EventID: ev.EventID,
+		Context: eventContext(ev.Tags), URL: s.issueURL(ctx, is), OrgID: r.OrgID, ProjectID: is.ProjectID, IssueID: is.ID, EventID: ev.EventID,
 	}, nil
 }
 
@@ -468,7 +468,8 @@ func (s *Server) uiTestChannel(w http.ResponseWriter, r *http.Request) {
 	m := alertMessage{
 		RuleName: "Test notification", Reason: "Test notification", Title: "TypeError: Cannot read properties of undefined (reading 'id')",
 		Culprit: "app/checkout.js in submitOrder", ShortID: "DEMO-1", Level: "error", Project: "demo", Environment: "production",
-		Release: "1.0.0", Count: 42, Users: 7, URL: s.cfg.BaseURL + "/o/" + o.Slug + "/issues", OrgID: o.ID, Test: true,
+		Release: "1.0.0", Count: 42, Users: 7, Context: [][2]string{{"URL", "https://shop.example.com/checkout"}, {"Browser", "Chrome 131"}, {"OS", "Windows 11"}},
+		URL: s.cfg.BaseURL + "/o/" + o.Slug + "/issues", OrgID: o.ID, Test: true,
 	}
 	cfg := c.Config
 	if members, _ := cfg["members"].(bool); c.Type == "email" && members {

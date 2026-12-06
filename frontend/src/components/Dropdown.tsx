@@ -30,6 +30,7 @@ export default function Dropdown<T extends string>({
   className,
   menuWidth,
   trigger,
+  triggerShape = "rounded-full",
 }: {
   value: T;
   onChange: (v: T) => void;
@@ -46,6 +47,8 @@ export default function Dropdown<T extends string>({
   menuWidth?: string;
   /** Custom trigger content (e.g. an avatar) instead of the default select box. */
   trigger?: ReactNode;
+  /** Corner radius of the custom trigger's focus and hover ring; matches the trigger's own shape. */
+  triggerShape?: "rounded-full" | "rounded-md";
 }) {
   const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState("");
@@ -116,7 +119,7 @@ export default function Dropdown<T extends string>({
         }}
         className={
           trigger
-            ? cn("flex items-center rounded-full transition cursor-pointer", open ? "ring-3 ring-primary/25" : "hover:ring-3 hover:ring-line")
+            ? cn("flex items-center transition cursor-pointer", triggerShape, open ? "ring-3 ring-primary/25" : "hover:ring-3 hover:ring-line")
             : cn(
                 "flex h-9 items-center gap-2 rounded-lg border bg-surface px-3 text-sm transition cursor-pointer",
                 open ? "border-primary ring-3 ring-primary/15" : "border-line hover:border-faint/60",

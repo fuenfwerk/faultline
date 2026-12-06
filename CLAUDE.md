@@ -39,6 +39,9 @@ plus writable `GOCACHE`/`GOMODCACHE`, so no root-owned files end up in the tree.
   budget and request slots, `json.go` validates payloads without decoding them. `queue.go` is the durable queue
   (`ingest_queue` + spool directory, `stats.go` its counters), `processor.go`/`unit.go` store items in batches. Only
   `*.item`/`*.tmp` files in the spool directory belong to the queue; the `instance` file identifies it.
+- Passive SBOM: `ingest/modules.go` (`ModuleTracker`) only fingerprints an event's `modules` in memory and writes
+  `event_modules` in the background; never add database work for it to `storeEvent`. `vulndb/passive.go` rebuilds the
+  per-project SBOM (`sboms.source = 'events'`, version `events`), which is latest only while no upload is. Opt-in per project (`projects.passive_sbom`, default off).
 - Pass `-timeout` to `go test`: a handler test that waits on a request body hangs instead of failing.
 - Ingest memory limits are tested with `runtime.MemStats.TotalAlloc` around one request; keep such tests
   free of other allocations between the two readings.

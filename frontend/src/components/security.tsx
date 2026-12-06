@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { NavLink } from "react-router";
-import { Flame, ShieldAlert, ShieldCheck, Skull } from "lucide-react";
+import { Activity, Flame, ShieldAlert, ShieldCheck, Skull } from "lucide-react";
 import { cn } from "../lib/format";
 import { useOrg } from "../lib/org";
 import { badgeBase } from "./ui";
-import { priorities, stateLabel, type Metrics, type Severity, type VulnState } from "../lib/security";
+import { priorities, stateLabel, type Metrics, type SBOMSource, type Severity, type VulnState } from "../lib/security";
 
 export const severityFill: Record<Severity, string> = {
   critical: "bg-sev-critical",
@@ -79,6 +79,21 @@ export function StateBadge({ state, active = true }: { state: VulnState; active?
     false_positive: "border-line bg-surface-2 text-muted",
   };
   return <span className={cn(badgeBase, tone[state])}>{stateLabel(state)}</span>;
+}
+
+export const eventsSourceHint =
+  "Derived from the packages your Sentry SDKs report in error events (\"modules\"). Kept apart from uploaded SBOMs, which take precedence.";
+
+/** Names an SBOM version; the one derived from events is labelled as such. */
+export function SBOMVersionName({ version, source, className }: { version: string; source: SBOMSource; className?: string }) {
+  if (source === "events")
+    return (
+      <span className={cn("inline-flex items-center gap-1", className)} title={eventsSourceHint}>
+        <Activity className="size-3.5 shrink-0" />
+        from events
+      </span>
+    );
+  return <span className={cn("font-mono", className)}>{version}</span>;
 }
 
 export function SecurityTabs() {

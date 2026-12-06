@@ -296,7 +296,10 @@ func (s *Server) uiUpdateProject(w http.ResponseWriter, r *http.Request) {
 		s.serverError(w, err)
 		return
 	}
-	var in struct{ Name, Slug, Platform string }
+	var in struct {
+		Name, Slug, Platform string
+		PassiveSBOM          *bool `json:"passiveSbom"` // nil keeps the setting
+	}
 	if err := readJSON(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request")
 		return
@@ -308,7 +311,16 @@ func (s *Server) uiUpdateProject(w http.ResponseWriter, r *http.Request) {
 	if slug == "" {
 		slug = p.Slug
 	}
-	_, err = s.pool.Exec(r.Context(), `UPDATE projects SET name=$2, slug=$3, platform=$4 WHERE id=$1`, p.ID, in.Name, slug, in.Platform)
+	passive := p.PassiveSBOM
+	if in.PassiveSBOM != nil {
+		passive = *in.PassiveSBOM
+	}
+	_, err = s.pool.Exec(r.Context(), `UPDATE projects SET name=$2, slug=$3, platform=$4, passive_sbom=$5 WHERE id=$1`,
+		p.ID, in.Name, slug, in.Platform, passive)
+	if err == nil && p.PassiveSBOM && !passive && s.vulns != nil {
+		// Switched off: the derived SBOM and the collected packages go at once.
+		err = s.vulns.DisablePassive(r.Context(), p.ID)
+	}
 	if err == nil {
 		p, err = s.projectByID(r.Context(), p.ID)
 	}

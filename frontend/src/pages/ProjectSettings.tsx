@@ -55,7 +55,7 @@ export default function ProjectSettings() {
         {tab === "setup" && <Setup platform={p.platform} dsn={dsn} />}
         {tab === "teams" && <ProjectTeams project={p} admin={isAdmin} onChange={(np) => project.setData(np)} />}
         {tab === "sourcemaps" && <SourceMaps project={p} admin={isAdmin} />}
-        {tab === "sbom" && <ProjectSBOM project={p} admin={isAdmin} />}
+        {tab === "sbom" && <ProjectSBOM project={p} admin={isAdmin} onChange={(np) => project.setData(np)} />}
         {tab === "general" && isAdmin && <General project={p} onChange={(np) => project.setData(np)} />}
       </div>
     </div>

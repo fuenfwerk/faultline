@@ -7,7 +7,7 @@ import { compact, timeAgo } from "../../lib/format";
 import { duration, type SecurityOverview as Overview } from "../../lib/security";
 import { Button, Card, CardHeader, Empty, ErrorBox, Loading, PageHeader } from "../../components/ui";
 import ProjectSelect from "../../components/ProjectSelect";
-import { ExploitBadges, PriorityBadge, SecurityTabs, SeverityBadge, SeverityBar, SeverityLegend, Sparkline, StatTile, TrendChart } from "../../components/security";
+import { ExploitBadges, PriorityBadge, SBOMVersionName, SecurityTabs, SeverityBadge, SeverityBar, SeverityLegend, Sparkline, StatTile, TrendChart } from "../../components/security";
 import FeedStatus from "./FeedStatus";
 
 export default function SecurityOverview() {
@@ -192,7 +192,7 @@ export default function SecurityOverview() {
                                 {p.licenseDeny > 0 ? <span className="font-medium text-danger">{p.licenseDeny} denied</span> : p.licenseWarn > 0 ? <span className="text-warn">{p.licenseWarn} warnings</span> : <span className="text-muted">ok</span>}
                               </td>
                               <td className="hidden px-4 py-2.5 text-xs text-muted sm:table-cell">
-                                <span className="font-mono text-fg">{p.version}</span> · {p.uploadedAt && timeAgo(p.uploadedAt)}
+                                <SBOMVersionName version={p.version} source={p.source ?? "upload"} className="text-fg" /> · {p.uploadedAt && timeAgo(p.uploadedAt)}
                               </td>
                             </>
                           ) : (

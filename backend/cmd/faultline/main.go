@@ -69,6 +69,16 @@ func run() error {
 	vulns.Hook = srv
 	srv.SetVulnDB(vulns)
 	go vulns.Run(ctx)
+	if cfg.Vuln.PassiveDays > 0 {
+		// Passive SBOM: modules of events are collected in memory, written in
+		// the background and turned into an SBOM per project periodically.
+		modules := ingest.NewModuleTracker(pool)
+		proc.Modules = modules
+		go modules.Run(ctx)
+		popts := vulndb.DefaultPassiveOptions()
+		popts.Window = time.Duration(cfg.Vuln.PassiveDays) * 24 * time.Hour
+		go vulns.RunPassive(ctx, popts)
+	}
 	proc.Hook = srv
 	proc.Start(queue, cfg.Workers)
 	go queue.RunMaintenance(ctx)

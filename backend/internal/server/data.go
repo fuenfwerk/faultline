@@ -39,9 +39,11 @@ type Project struct {
 	Teams     []TeamRef `json:"teams"`
 	// LogoVersion changes with every logo upload (cache busting); nil without a logo.
 	LogoVersion *int64 `json:"logoVersion"`
+	// PassiveSBOM: derive an SBOM from the modules SDKs report in events.
+	PassiveSBOM bool `json:"passiveSbom"`
 }
 
-const projectColumns = `p.id, p.org_id, p.slug, p.name, p.platform, p.created_at,
+const projectColumns = `p.id, p.org_id, p.slug, p.name, p.platform, p.created_at, p.passive_sbom,
 	(SELECT (extract(epoch FROM l.updated_at) * 1000)::bigint FROM project_logos l WHERE l.project_id = p.id),
 	COALESCE((SELECT json_agg(json_build_object('id', t.id, 'slug', t.slug, 'name', t.name) ORDER BY t.name)
 		FROM project_teams pt JOIN teams t ON t.id = pt.team_id WHERE pt.project_id = p.id), '[]')`
@@ -49,7 +51,7 @@ const projectColumns = `p.id, p.org_id, p.slug, p.name, p.platform, p.created_at
 func scanProject(row interface{ Scan(...any) error }) (*Project, error) {
 	p := &Project{}
 	var teams []byte
-	err := row.Scan(&p.ID, &p.OrgID, &p.Slug, &p.Name, &p.Platform, &p.CreatedAt, &p.LogoVersion, &teams)
+	err := row.Scan(&p.ID, &p.OrgID, &p.Slug, &p.Name, &p.Platform, &p.CreatedAt, &p.PassiveSBOM, &p.LogoVersion, &teams)
 	if err == nil {
 		err = json.Unmarshal(teams, &p.Teams)
 	}

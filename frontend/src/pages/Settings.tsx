@@ -104,10 +104,10 @@ function Profile() {
     }
   }
 
-  async function saveTheme(theme: Theme) {
+  async function saveAppearance(body: { theme: Theme } | { fullWidth: boolean }) {
     setError(null);
     try {
-      setUser(await api<User>("/me", { method: "PUT", body: { theme } }));
+      setUser(await api<User>("/me", { method: "PUT", body }));
     } catch (err) {
       setError(err);
     }
@@ -145,14 +145,21 @@ function Profile() {
       </Card>
       <Card>
         <CardHeader title="Appearance" />
-        <div className="p-4">
+        <div className="space-y-4 p-4">
           <Field label="Theme" hint="System follows your operating system's light/dark setting.">
-            <Select value={user.theme} onChange={(e) => saveTheme(e.target.value as Theme)}>
+            <Select value={user.theme} onChange={(e) => saveAppearance({ theme: e.target.value as Theme })}>
               <option value="system">System</option>
               <option value="light">Light</option>
               <option value="dark">Dark</option>
             </Select>
           </Field>
+          <label className="flex items-start gap-2.5 cursor-pointer">
+            <input type="checkbox" className="mt-0.5 size-4 accent-primary" checked={user.fullWidth} onChange={(e) => saveAppearance({ fullWidth: e.target.checked })} />
+            <span>
+              <span className="block text-sm font-medium text-fg">Full width</span>
+              <span className="block text-xs text-muted">Use the whole window width for pages instead of a centered column.</span>
+            </span>
+          </label>
         </div>
       </Card>
       <DigestSettings />

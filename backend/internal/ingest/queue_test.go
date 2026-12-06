@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math/rand"
 	"net/http/httptest"
 	"os"
@@ -14,6 +15,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1176,5 +1178,69 @@ func TestUnknownKeysDoNotEvictKnownOnes(t *testing.T) {
 	}
 	if _, ok := h.keys["known"]; !ok {
 		t.Fatal("looked-up key not cached")
+	}
+}
+
+// deadlockCounter counts log records that mention a PostgreSQL deadlock.
+type deadlockCounter struct {
+	slog.Handler
+	n *atomic.Int64
+}
+
+func (h deadlockCounter) Handle(ctx context.Context, r slog.Record) error {
+	found := strings.Contains(r.Message, "deadlock")
+	r.Attrs(func(a slog.Attr) bool {
+		if strings.Contains(a.Value.String(), "40P01") {
+			found = true
+		}
+		return !found
+	})
+	if found {
+		h.n.Add(1)
+	}
+	return h.Handler.Handle(ctx, r)
+}
+
+// Many workers storing batches in which issues are new at lookup time but
+// get created by another batch before the store: the batches must wait for
+// each other, not deadlock (issue row against project row).
+func TestConcurrentNewIssuesDoNotDeadlock(t *testing.T) {
+	old := retryBackoff
+	retryBackoff = 10 * time.Millisecond
+	defer func() { retryBackoff = old }()
+	var deadlocks atomic.Int64
+	prev := slog.Default()
+	// A handler of its own: wrapping the default one would loop through package log.
+	slog.SetDefault(slog.New(deadlockCounter{slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}), &deadlocks}))
+	defer slog.SetDefault(prev)
+
+	e := newQueueEnv(t, QueueOptions{})
+	ctx := context.Background()
+	const n, issues = 4000, 800
+	var items []QueuedItem
+	for i := 0; i < n; i++ {
+		items = append(items, e.eventItem(i, issues))
+	}
+	rand.Shuffle(len(items), func(a, b int) { items[a], items[b] = items[b], items[a] })
+	for i := 0; i < len(items); i += 500 {
+		if err := e.q.Push(ctx, items[i:min(i+500, len(items))]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p := NewProcessor(e.pool)
+	p.Start(e.q, 8)
+	defer p.Stop()
+	e.waitFor(`SELECT count(*) FROM ingest_queue`, 0)
+	if got := e.count(`SELECT count(*) FROM events`); got != n {
+		t.Fatalf("%d events stored, want %d", got, n)
+	}
+	if got := e.count(`SELECT count(*) FROM issues`); got != issues {
+		t.Fatalf("%d issues, want %d", got, issues)
+	}
+	if got := e.count(`SELECT count(DISTINCT short_num) FROM issues`); got != issues {
+		t.Fatalf("%d distinct short numbers, want %d", got, issues)
+	}
+	if d := deadlocks.Load(); d > 0 {
+		t.Fatalf("%d deadlocks logged", d)
 	}
 }

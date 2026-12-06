@@ -272,6 +272,10 @@ func demoEvent(rng *rand.Rand, d demoIssue, ts time.Time, n int) (map[string]any
 		ev["platform"] = "python"
 		ev["tags"] = map[string]any{"runtime": "CPython 3.12.6", "transaction": "orders.create", "worker": fmt.Sprint("gunicorn-", rng.IntN(8))}
 		ev["contexts"] = map[string]any{"runtime": map[string]any{"name": "CPython", "version": "3.12.6"}}
+		ev["modules"] = map[string]any{"django": "5.1.4", "gunicorn": "23.0.0", "psycopg": "3.2.3", "redis": "5.2.1", "requests": "2.32.3",
+			"sentry-sdk": "2.19.2", "celery": "5.4.0", "urllib3": "2.2.3", "certifi": "2024.8.30", "idna": "3.10", "sqlparse": "0.5.3",
+			"asgiref": "3.8.1", "kombu": "5.4.2", "billiard": "4.2.1", "vine": "5.1.0", "click": "8.1.7", "packaging": "24.2",
+			"python-dateutil": "2.9.0", "six": "1.17.0", "charset-normalizer": "3.4.0", "typing-extensions": "4.12.2", "pydantic": "2.10.3"}
 	}
 	if d.typ == "" {
 		ev["logentry"] = map[string]any{"message": d.value}

@@ -87,11 +87,12 @@ export type User = {
   hasPassword: boolean;
   sso: boolean;
   theme: Theme;
+  fullWidth: boolean;
   createdAt: string;
   lastLoginAt: string | null;
 };
 
-export type Project = { id: number; orgId: number; slug: string; name: string; platform: string; createdAt: string; teams: TeamRef[]; logoVersion?: number | null };
+export type Project = { id: number; orgId: number; slug: string; name: string; platform: string; createdAt: string; teams: TeamRef[]; logoVersion?: number | null; passiveSbom: boolean };
 
 export type ProjectKey = {
   id: number;

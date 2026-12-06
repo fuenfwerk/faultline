@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { Link, useNavigate, useParams } from "react-router";
+import { Link, useLocation, useNavigate, useParams } from "react-router";
 import { ArrowDown, ArrowLeft, ArrowUp, Bell, BellOff, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, MessageSquare, MessageSquareText, MoreHorizontal, Star, Trash2 } from "lucide-react";
 import { api, type Attachment, type EventSummary, type FullEvent, type Issue, type IssueUpdate, type TagSummary } from "../lib/api";
 import { IgnoreButton, ResolveButton, SubstatusBadge, UnresolveButton } from "../components/IssueActions";
@@ -29,6 +29,9 @@ export default function IssueDetail() {
   const { id, eventId } = useParams();
   const navigate = useNavigate();
   const { to } = useOrg();
+  const location = useLocation();
+  const listState = location.state as { list?: string } | null;
+  const back = listState?.list ?? to("/issues");
   const [tab, setTab] = useState<"details" | "events" | "activity" | "feedback">("details");
   const [activityKey, setActivityKey] = useState(0);
   const [commentFocus, setCommentFocus] = useState(0);
@@ -73,15 +76,15 @@ export default function IssueDetail() {
     )
       return;
     await api(`/issues/${issue.id}`, { method: "DELETE" });
-    navigate(to("/issues"));
+    navigate(back);
   }
 
-  const go = (eid: string | null | undefined) => eid && navigate(to(`/issues/${issue.id}/events/${eid}`));
+  const go = (eid: string | null | undefined) => eid && navigate(to(`/issues/${issue.id}/events/${eid}`), { state: listState });
   const series = { "24h": data.hourly, "7d": data.weekly, "30d": data.daily }[range];
 
   return (
     <div>
-      <Link to={to("/issues")} className="mb-4 inline-flex items-center gap-1 text-sm text-muted hover:text-fg">
+      <Link to={back} className="mb-4 inline-flex items-center gap-1 text-sm text-muted hover:text-fg">
         <ArrowLeft className="size-4" /> Issues
       </Link>
 

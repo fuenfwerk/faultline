@@ -181,6 +181,10 @@ func (s *Server) handleSBOMUpload(w http.ResponseWriter, r *http.Request, p *Pro
 		writeError(w, http.StatusBadRequest, "version too long")
 		return
 	}
+	if version == vulndb.PassiveVersion {
+		writeError(w, http.StatusBadRequest, `version "`+version+`" is reserved for the SBOM derived from events`)
+		return
+	}
 	latest := true
 	switch strings.ToLower(param("latest")) {
 	case "false", "0", "no":

@@ -131,10 +131,33 @@ var ErrVersionExists = errors.New("SBOM version already exists")
 
 // Store saves an SBOM as the given version of a project. An earlier upload of
 // that version is replaced only with replace, else Store fails with
-// ErrVersionExists. With latest (or when the project has no latest version
-// yet) it becomes the version dashboards and alerts use. Call Analyze
-// afterwards.
+// ErrVersionExists. With latest (or when the project has no latest uploaded
+// version yet) it becomes the version dashboards and alerts use; an SBOM
+// derived from events never keeps an upload from becoming the latest. Call
+// Analyze afterwards.
 func (s *Service) Store(ctx context.Context, projectID int64, version string, latest, replace bool, doc *vuln.SBOM, raw []byte, userID int64) (int64, error) {
+	return s.store(ctx, storeArgs{projectID: projectID, version: version, source: SourceUpload, latest: latest, replace: replace,
+		doc: doc, raw: raw, userID: userID})
+}
+
+// SBOM sources (sboms.source).
+const (
+	SourceUpload = "upload" // uploaded by a user or CI
+	SourceEvents = "events" // derived from the modules of events (passive SBOM)
+)
+
+type storeArgs struct {
+	projectID       int64
+	version, source string
+	digest          string
+	latest, replace bool
+	doc             *vuln.SBOM
+	raw             []byte
+	userID          int64
+}
+
+func (s *Service) store(ctx context.Context, a storeArgs) (int64, error) {
+	projectID, version, latest, doc := a.projectID, a.version, a.latest, a.doc
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return 0, err
@@ -144,32 +167,42 @@ func (s *Service) Store(ctx context.Context, projectID int64, version string, la
 		return 0, err
 	}
 	// Checked under the project lock, so two uploads of a new version cannot
-	// both pass as new.
-	if !replace {
-		var exists bool
-		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM sboms WHERE project_id=$1 AND version=$2)`, projectID, version).Scan(&exists); err != nil {
+	// both pass as new. A version of the other source is never replaced.
+	var existing string
+	err = tx.QueryRow(ctx, `SELECT source FROM sboms WHERE project_id=$1 AND version=$2`, projectID, version).Scan(&existing)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return 0, err
+	}
+	if existing != "" && (existing != a.source || !a.replace) {
+		return 0, ErrVersionExists
+	}
+	switch {
+	case a.source == SourceEvents:
+		// Latest only while no upload is: uploads always take precedence.
+		var hasUpload bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM sboms WHERE project_id=$1 AND is_latest AND source=$2)`,
+			projectID, SourceUpload).Scan(&hasUpload); err != nil {
 			return 0, err
 		}
-		if exists {
-			return 0, ErrVersionExists
-		}
-	}
-	if !latest {
+		latest = !hasUpload
+	case !latest:
+		// A derived SBOM does not count as a latest version here.
 		var hasLatest bool
-		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM sboms WHERE project_id=$1 AND is_latest AND version <> $2)`,
-			projectID, version).Scan(&hasLatest); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM sboms WHERE project_id=$1 AND is_latest AND version <> $2 AND source=$3)`,
+			projectID, version, SourceUpload).Scan(&hasLatest); err != nil {
 			return 0, err
 		}
 		latest = !hasLatest
 	}
 	var id int64
-	err = tx.QueryRow(ctx, `INSERT INTO sboms (project_id, version, format, tool, subject, has_graph, component_count, raw, uploaded_by)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NULLIF($9, 0))
+	err = tx.QueryRow(ctx, `INSERT INTO sboms (project_id, version, format, tool, subject, has_graph, component_count, raw, uploaded_by, source, digest)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NULLIF($9, 0), $10, $11)
 		ON CONFLICT (project_id, version) DO UPDATE SET format = EXCLUDED.format, tool = EXCLUDED.tool, subject = EXCLUDED.subject,
 			has_graph = EXCLUDED.has_graph, component_count = EXCLUDED.component_count, raw = EXCLUDED.raw,
-			uploaded_by = EXCLUDED.uploaded_by, uploaded_at = now(), analyzed_at = NULL
+			uploaded_by = EXCLUDED.uploaded_by, uploaded_at = now(), analyzed_at = NULL, digest = EXCLUDED.digest
 		RETURNING id`,
-		projectID, version, doc.Format, doc.Tool, doc.Subject, doc.HasGraph, len(doc.Components), gz(raw), userID).Scan(&id)
+		projectID, version, doc.Format, doc.Tool, doc.Subject, doc.HasGraph, len(doc.Components), gz(a.raw), a.userID,
+		a.source, a.digest).Scan(&id)
 	if err != nil {
 		return 0, err
 	}
@@ -459,6 +492,9 @@ func baseEco(eco string) string {
 // SBOM and all others of the project as fixed. It returns the ones that
 // (re)appeared.
 func (s *Service) updateLifecycle(ctx context.Context, tx pgx.Tx, projectID int64, present []int64) ([]int64, error) {
+	if present == nil {
+		present = []int64{} // nil is sent as NULL, and NOT (id = ANY(NULL)) matches nothing
+	}
 	rows, err := tx.Query(ctx, `WITH cur AS (
 			SELECT id, first_seen IS NULL AS fresh FROM project_vulns WHERE id = ANY($1) AND NOT active FOR UPDATE)
 		UPDATE project_vulns p SET active = true, first_seen = now(), fixed_at = NULL, updated_at = now()
@@ -586,7 +622,9 @@ func setLatest(ctx context.Context, tx pgx.Tx, projectID, sbomID int64) error {
 }
 
 // DeleteSBOM removes a version. When it was the latest, the most recently
-// uploaded remaining version takes over. All of it happens under the project
+// uploaded remaining version takes over (the SBOM derived from events only
+// when no upload is left). Deleting the derived SBOM also forgets the
+// collected event modules. All of it happens under the project
 // lock, so a concurrent upload or SetLatest cannot interleave.
 func (s *Service) DeleteSBOM(ctx context.Context, projectID, sbomID int64) error {
 	tx, err := s.pool.Begin(ctx)
@@ -598,14 +636,23 @@ func (s *Service) DeleteSBOM(ctx context.Context, projectID, sbomID int64) error
 		return err
 	}
 	var wasLatest bool
-	if err := tx.QueryRow(ctx, `DELETE FROM sboms WHERE id=$1 AND project_id=$2 RETURNING is_latest`, sbomID, projectID).Scan(&wasLatest); err != nil {
+	var source string
+	if err := tx.QueryRow(ctx, `DELETE FROM sboms WHERE id=$1 AND project_id=$2 RETURNING is_latest, source`, sbomID, projectID).Scan(&wasLatest, &source); err != nil {
 		return err
+	}
+	if source == SourceEvents {
+		// Starts over: rebuilt from the modules of new events only.
+		if _, err := tx.Exec(ctx, `DELETE FROM event_modules WHERE project_id=$1`, projectID); err != nil {
+			return err
+		}
 	}
 	if !wasLatest {
 		return tx.Commit(ctx)
 	}
+	// Uploads take precedence over the SBOM derived from events, which is
+	// rebuilt (and so "uploaded") all the time.
 	var next int64
-	err = tx.QueryRow(ctx, `SELECT id FROM sboms WHERE project_id=$1 ORDER BY uploaded_at DESC LIMIT 1`, projectID).Scan(&next)
+	err = tx.QueryRow(ctx, `SELECT id FROM sboms WHERE project_id=$1 ORDER BY source = 'upload' DESC, uploaded_at DESC LIMIT 1`, projectID).Scan(&next)
 	if errors.Is(err, pgx.ErrNoRows) {
 		// Nothing left: no vulnerability is present anymore.
 		if _, err := s.updateLifecycle(ctx, tx, projectID, nil); err != nil {

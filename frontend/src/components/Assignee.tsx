@@ -83,6 +83,7 @@ export default function AssigneePicker({
       menuWidth="w-72"
       align={compact ? "right" : "left"}
       trigger={compact && <AssigneeBadge user={compact.user} team={compact.team} />}
+      triggerShape={compact?.team ? "rounded-md" : "rounded-full"}
       icon={<UserRound className="size-4" />}
       options={[
         { value: "", label: "Unassigned", text: "unassigned" },

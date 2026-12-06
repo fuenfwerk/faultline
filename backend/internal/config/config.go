@@ -74,6 +74,10 @@ type Vuln struct {
 	Interval  time.Duration // between syncs
 	NVDAPIKey string        // optional, raises the NVD rate limit
 	OSVURL    string        // OSV bucket or a mirror of it
+	// PassiveDays: packages reported in the "modules" of events count as
+	// installed for this many days after they were last seen (passive SBOM);
+	// 0 disables collecting them.
+	PassiveDays int
 }
 
 type Config struct {
@@ -143,10 +147,11 @@ func Load() (*Config, error) {
 		AlertAllowPrivate: envBool("FAULTLINE_ALERT_ALLOW_PRIVATE", false),
 		DigestHour:        envInt("FAULTLINE_DIGEST_HOUR", 7),
 		Vuln: Vuln{
-			Sync:      envBool("FAULTLINE_VULN_SYNC", true),
-			Interval:  time.Duration(envInt("FAULTLINE_VULN_SYNC_HOURS", 6)) * time.Hour,
-			NVDAPIKey: env("FAULTLINE_NVD_API_KEY", ""),
-			OSVURL:    env("FAULTLINE_OSV_URL", ""),
+			Sync:        envBool("FAULTLINE_VULN_SYNC", true),
+			Interval:    time.Duration(envInt("FAULTLINE_VULN_SYNC_HOURS", 6)) * time.Hour,
+			NVDAPIKey:   env("FAULTLINE_NVD_API_KEY", ""),
+			OSVURL:      env("FAULTLINE_OSV_URL", ""),
+			PassiveDays: envInt("FAULTLINE_PASSIVE_SBOM_DAYS", 14),
 		},
 		OIDC: OIDC{
 			Issuer:       env("FAULTLINE_OIDC_ISSUER", ""),
@@ -183,6 +188,9 @@ func Load() (*Config, error) {
 	}
 	if c.DigestHour < 0 || c.DigestHour > 23 {
 		c.DigestHour = 7
+	}
+	if c.Vuln.PassiveDays < 0 {
+		c.Vuln.PassiveDays = 0
 	}
 	if c.Vuln.Interval < time.Hour {
 		c.Vuln.Interval = time.Hour

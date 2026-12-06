@@ -52,6 +52,10 @@ type Processor struct {
 	// Hook is notified after each stored error event (alerts, live updates; optional).
 	Hook EventHook
 
+	// Modules optionally collects the "modules" of error events for the
+	// passive SBOM (in memory; written in the background).
+	Modules *ModuleTracker
+
 	// Symbolicator optionally de-minifies stack traces before normalization.
 	Symbolicator interface {
 		Symbolicate(ctx context.Context, projectID int64, ev map[string]any)
@@ -196,7 +200,7 @@ func (p *Processor) storeBatch(worker context.Context, q *Queue, jobs []queuedJo
 		}
 		items = append(items, batchItem{qj, pr})
 	}
-	p.lookupIssues(ctx, items)
+	lookupIssues(ctx, p.pool, items)
 	sort.SliceStable(items, func(a, b int) bool { return items[a].pr.lockBefore(items[b].pr) })
 
 	err := p.commitItems(worker, q, items)
@@ -312,6 +316,9 @@ func (p *Processor) storeItems(ctx context.Context, q *Queue, items []batchItem)
 	// locked until the commit, so no item is stored twice.
 	owned, err := q.lockOwned(ctx, tx, batchJobs(items))
 	if err != nil {
+		return nil, nil, err
+	}
+	if err := lockNewIssueProjects(ctx, tx, items); err != nil {
 		return nil, nil, err
 	}
 	res = &batchResult{unit: newUnit(tx), projects: map[int64]int64{}}
@@ -494,8 +501,7 @@ func (pr *prepared) updatesIssue() bool {
 }
 
 // lockRank orders what an item locks within its project: existing issues
-// (by id), then new issues (which also lock the project row for the issue
-// counter), then items that lock no issue.
+// (by id), then new issues, then items that lock no issue.
 func (pr *prepared) lockRank() int {
 	switch {
 	case !pr.updatesIssue():
@@ -508,10 +514,9 @@ func (pr *prepared) lockRank() int {
 
 // lockBefore sorts a batch so that all workers lock rows in the same order:
 // by project, existing issues by id (merged fingerprints share their
-// issue's place), then the project row with the new issues. Concurrent
-// batches then wait for each other instead of deadlocking. An issue
-// created between lookup and store can still invert the order; storeBatch
-// recovers from the deadlock.
+// issue's place), then the new issues. Concurrent batches then wait for
+// each other instead of deadlocking. The project rows of new issues are
+// locked before all of them (lockNewIssueProjects).
 func (pr *prepared) lockBefore(o *prepared) bool {
 	if pr.job.ProjectID != o.job.ProjectID {
 		return pr.job.ProjectID < o.job.ProjectID
@@ -528,10 +533,38 @@ func (pr *prepared) lockBefore(o *prepared) bool {
 	return false
 }
 
+// lockNewIssueProjects locks the project rows of the batch's new issues
+// (ascending ids) before any issue row: creating an issue increments the
+// project's issue counter, and a batch that waited for the project row
+// while holding an issue row could deadlock with one that holds the
+// project row and waits for that issue. With the project rows held, no
+// other batch can create issues in those projects, so a second lookup
+// finds the issues created since the first one, and the items are sorted
+// again: every batch then locks issues in id order and project rows first.
+func lockNewIssueProjects(ctx context.Context, tx pgx.Tx, items []batchItem) error {
+	var projects []int64
+	for _, it := range items {
+		if it.pr.updatesIssue() && it.pr.issueID == 0 {
+			projects = append(projects, it.pr.job.ProjectID)
+		}
+	}
+	if len(projects) == 0 {
+		return nil
+	}
+	// FOR NO KEY UPDATE, the lock of the counter update: unlike FOR UPDATE it
+	// does not block inserts that reference the project (FOR KEY SHARE).
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM projects WHERE id = ANY($1) ORDER BY id FOR NO KEY UPDATE`, projects); err != nil {
+		return err
+	}
+	lookupIssues(ctx, tx, items)
+	sort.SliceStable(items, func(a, b int) bool { return items[a].pr.lockBefore(items[b].pr) })
+	return nil
+}
+
 // lookupIssues finds the issues the batch's events will update (through
 // merged fingerprints too), so they can be locked in id order. Without
 // the lookup (error) new and existing issues are sorted by fingerprint.
-func (p *Processor) lookupIssues(ctx context.Context, items []batchItem) {
+func lookupIssues(ctx context.Context, db dbtx, items []batchItem) {
 	var projects []int64
 	var fingerprints []string
 	var index []int
@@ -545,7 +578,7 @@ func (p *Processor) lookupIssues(ctx context.Context, items []batchItem) {
 	if len(index) == 0 {
 		return
 	}
-	rows, err := p.pool.Query(ctx, `SELECT x.i, COALESCE(
+	rows, err := db.Query(ctx, `SELECT x.i, COALESCE(
 			(SELECT f.issue_id FROM issue_fingerprints f WHERE f.project_id = x.project_id AND f.fingerprint = x.fp),
 			(SELECT s.id FROM issues s WHERE s.project_id = x.project_id AND s.fingerprint = x.fp), 0)
 		FROM unnest($1::bigint[], $2::text[]) WITH ORDINALITY AS x(project_id, fp, i)`, projects, fingerprints)
@@ -632,6 +665,10 @@ func (p *Processor) storeEvent(ctx context.Context, u *unit, j Job, n *Normalize
 	}
 	u.release(j.ProjectID, n.Release, n.Timestamp)
 	u.environment(j.ProjectID, n.Environment, n.Timestamp)
+	if mods, ok := n.Data["modules"]; ok && p.Modules != nil {
+		pid, platform, release, ts := j.ProjectID, n.Platform, n.Release, n.Timestamp
+		u.afterCommit(func(context.Context) { p.Modules.Observe(pid, platform, release, ts, mods) })
+	}
 	if p.Hook != nil {
 		info := EventInfo{ProjectID: j.ProjectID, IssueID: issueID, EventID: n.EventID, State: state, Level: n.Level,
 			Environment: n.Environment, Release: n.Release, Title: n.Title, Culprit: n.Culprit, Tags: n.Tags, Received: j.Received}

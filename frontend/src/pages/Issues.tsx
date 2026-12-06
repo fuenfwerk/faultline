@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Link, useNavigate } from "react-router";
+import { Link, useLocation, useNavigate } from "react-router";
 import { Bug, ChevronLeft, ChevronRight, Clock, Merge, Star, UserRound, Users } from "lucide-react";
 import { api, type Issue, type IssueUpdate } from "../lib/api";
 import { IgnoreButton, ResolveButton, SubstatusBadge, UnresolveButton } from "../components/IssueActions";
@@ -21,6 +21,7 @@ const PAGE = 25;
 export default function Issues() {
   const { to, api: orgApi } = useOrg();
   const navigate = useNavigate();
+  const location = useLocation();
   const assignees = useAssignees();
   const projects = useProjects();
   // The issue list carries slug and name but not the logo version.
@@ -229,7 +230,7 @@ export default function Issues() {
                   />
                 </span>
                 <div className="grid min-w-0 flex-1 grid-cols-[1fr_auto] items-center gap-4 md:grid-cols-[1fr_140px_80px_70px_32px]">
-                  <Link to={to(`/issues/${i.id}`)} className="group min-w-0">
+                  <Link to={to(`/issues/${i.id}`)} state={{ list: location.pathname + location.search }} className="group min-w-0">
                     <div className="flex items-center gap-2">
                       <LevelDot level={i.level} />
                       <span className="truncate font-medium group-hover:text-primary">{i.title}</span>

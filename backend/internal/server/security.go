@@ -25,6 +25,7 @@ func (s *Server) routesSecurity(mux *http.ServeMux) {
 	admin := func(h http.HandlerFunc) http.HandlerFunc { return s.inOrg("admin", h) }
 
 	mux.HandleFunc("GET /ui-api/orgs/{org}/security/overview", member(s.uiSecurityOverview))
+	mux.HandleFunc("GET /ui-api/orgs/{org}/security/projects", member(s.uiSecurityProjects))
 	mux.HandleFunc("GET /ui-api/orgs/{org}/security/vulns", member(s.uiVulns))
 	mux.HandleFunc("GET /ui-api/orgs/{org}/security/vulns/{id}", member(s.uiVuln))
 	mux.HandleFunc("PUT /ui-api/orgs/{org}/security/vulns/{id}", member(s.uiAnalyzeVuln))
@@ -270,6 +271,7 @@ type findingView struct {
 	SBOMID    int64      `json:"sbomId"`
 	Version   string     `json:"version"`
 	Latest    bool       `json:"latest"`
+	Source    string     `json:"source"` // upload | events
 	Name      string     `json:"name"`
 	Package   string     `json:"package"`
 	PURL      string     `json:"purl"`
@@ -335,7 +337,7 @@ func (s *Server) vulnDetail(ctx context.Context, u *User, o *Org, it *VulnItem) 
 
 	// Occurrences in all versions of the project.
 	findings := []findingView{}
-	rows, err = s.pool.Query(ctx, `SELECT s.id, s.version, s.is_latest, c.id, c.name, c.purl, c.version, f.fixed_in, c.direct
+	rows, err = s.pool.Query(ctx, `SELECT s.id, s.version, s.is_latest, s.source, c.id, c.name, c.purl, c.version, f.fixed_in, c.direct
 		FROM sbom_findings f JOIN sboms s ON s.id = f.sbom_id JOIN sbom_components c ON c.id = f.component_id
 		WHERE f.project_vuln_id = $1 ORDER BY s.is_latest DESC, s.uploaded_at DESC, c.version`, it.ID)
 	if err != nil {
@@ -346,7 +348,7 @@ func (s *Server) vulnDetail(ctx context.Context, u *User, o *Org, it *VulnItem) 
 	for rows.Next() {
 		var f findingView
 		var compID int64
-		if err := rows.Scan(&f.SBOMID, &f.Version, &f.Latest, &compID, &f.Name, &f.PURL, &f.Installed, &f.FixedIn, &f.Direct); err != nil {
+		if err := rows.Scan(&f.SBOMID, &f.Version, &f.Latest, &f.Source, &compID, &f.Name, &f.PURL, &f.Installed, &f.FixedIn, &f.Direct); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -732,6 +734,71 @@ func (m *metricRow) add(o metricRow) {
 
 const trendDays = 90
 
+// projectSecurity is the SBOM state of a project for the project list: the
+// latest SBOM and its open vulnerabilities (latest metrics snapshot).
+type projectSecurity struct {
+	ID   int64        `json:"id"`
+	SBOM *sbomSummary `json:"sbom"` // nil without an SBOM
+}
+
+type sbomSummary struct {
+	Version    string    `json:"version"`
+	Source     string    `json:"source"`
+	UploadedAt time.Time `json:"uploadedAt"`
+	Components int       `json:"components"`
+	Critical   int       `json:"critical"`
+	High       int       `json:"high"`
+	Medium     int       `json:"medium"`
+	Low        int       `json:"low"`
+	Unknown    int       `json:"unknown"`
+	KEV        int       `json:"kev"`
+}
+
+// uiSecurityProjects answers the project list's SBOM column with one query,
+// unlike the overview (trends, top vulnerabilities).
+func (s *Server) uiSecurityProjects(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	pids, err := s.projectFilter(r)
+	if err != nil {
+		s.serverError(w, err)
+		return
+	}
+	rows, err := s.pool.Query(ctx, `SELECT p.id, s.version, s.source, s.uploaded_at,
+			COALESCE(m.components, (SELECT count(*) FROM sbom_components c WHERE c.sbom_id = s.id)::int),
+			COALESCE(m.critical, 0), COALESCE(m.high, 0), COALESCE(m.medium, 0), COALESCE(m.low, 0), COALESCE(m.unknown, 0), COALESCE(m.kev, 0)
+		FROM unnest($1::bigint[]) AS p(id)
+		JOIN sboms s ON s.project_id = p.id AND s.is_latest
+		LEFT JOIN LATERAL (SELECT * FROM vuln_metrics v WHERE v.project_id = p.id ORDER BY v.day DESC LIMIT 1) m ON true`, pids)
+	if err != nil {
+		s.serverError(w, err)
+		return
+	}
+	defer rows.Close()
+	bySBOM := map[int64]projectSecurity{}
+	for rows.Next() {
+		b := &sbomSummary{}
+		ps := projectSecurity{SBOM: b}
+		if err := rows.Scan(&ps.ID, &b.Version, &b.Source, &b.UploadedAt, &b.Components, &b.Critical, &b.High, &b.Medium, &b.Low, &b.Unknown, &b.KEV); err != nil {
+			s.serverError(w, err)
+			return
+		}
+		bySBOM[ps.ID] = ps
+	}
+	if err := rows.Err(); err != nil {
+		s.serverError(w, err)
+		return
+	}
+	out := make([]projectSecurity, 0, len(pids))
+	for _, id := range pids {
+		if ps, ok := bySBOM[id]; ok {
+			out = append(out, ps)
+		} else {
+			out = append(out, projectSecurity{ID: id})
+		}
+	}
+	writeJSON(w, 200, out)
+}
+
 func (s *Server) uiSecurityOverview(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	pids, err := s.projectFilter(r)
@@ -787,6 +854,7 @@ func (s *Server) uiSecurityOverview(w http.ResponseWriter, r *http.Request) {
 		Slug       string     `json:"slug"`
 		Name       string     `json:"name"`
 		Version    *string    `json:"version"`
+		Source     *string    `json:"source"`
 		UploadedAt *time.Time `json:"uploadedAt"`
 		metricRow
 		Series []int `json:"series"` // risk score, last 30 days
@@ -799,7 +867,7 @@ func (s *Server) uiSecurityOverview(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, p := range ps {
 		st := projectStat{ID: p.ID, Slug: p.Slug, Name: p.Name, Series: make([]int, 30)}
-		s.pool.QueryRow(ctx, `SELECT version, uploaded_at FROM sboms WHERE project_id=$1 AND is_latest`, p.ID).Scan(&st.Version, &st.UploadedAt)
+		s.pool.QueryRow(ctx, `SELECT version, source, uploaded_at FROM sboms WHERE project_id=$1 AND is_latest`, p.ID).Scan(&st.Version, &st.Source, &st.UploadedAt)
 		var last *metricRow
 		for i := range trend {
 			if m, ok := perProject[p.ID][trend[i].Day]; ok {
@@ -949,13 +1017,13 @@ func (s *Server) uiComponents(w http.ResponseWriter, r *http.Request) {
 	offset, limit := queryInt(r, "offset", 0, 0, 1<<30), queryInt(r, "limit", 100, 1, 1000)
 	args = append(args, limit, offset)
 	rows, err := s.pool.Query(ctx, `SELECT c.id, c.type, c.grp, c.name, c.version, c.purl, c.licenses, c.direct, pk.ecosystem,
-			p.slug, p.name, s.version,
+			p.slug, p.name, s.version, s.source,
 			(SELECT count(*) FROM sbom_findings f JOIN project_vulns pv ON pv.id = f.project_vuln_id
 				WHERE f.component_id = c.id AND pv.state NOT IN `+suppressedStates+`),
 			(SELECT max(v.severity) FROM sbom_findings f JOIN project_vulns pv ON pv.id = f.project_vuln_id JOIN vulnerabilities v ON v.id = pv.vuln_id
 				WHERE f.component_id = c.id AND pv.state NOT IN `+suppressedStates+`),
 			count(*) OVER ()`+from+strings.Join(where, " AND ")+
-		fmt.Sprintf(` ORDER BY 13 DESC, 14 DESC NULLS LAST, c.name, c.version, c.id LIMIT $%d OFFSET $%d`, len(args)-1, len(args)), args...)
+		fmt.Sprintf(` ORDER BY 14 DESC, 15 DESC NULLS LAST, c.name, c.version, c.id LIMIT $%d OFFSET $%d`, len(args)-1, len(args)), args...)
 	if err != nil {
 		s.serverError(w, err)
 		return
@@ -976,6 +1044,7 @@ func (s *Server) uiComponents(w http.ResponseWriter, r *http.Request) {
 		ProjectSlug string   `json:"projectSlug"`
 		ProjectName string   `json:"projectName"`
 		SBOMVersion string   `json:"sbomVersion"`
+		Source      string   `json:"source"` // upload | events
 		Vulns       int      `json:"vulns"`
 		MaxSeverity *string  `json:"maxSeverity"`
 	}
@@ -985,7 +1054,7 @@ func (s *Server) uiComponents(w http.ResponseWriter, r *http.Request) {
 		var c comp
 		var sev *int
 		if err := rows.Scan(&c.ID, &c.Type, &c.Group, &c.Name, &c.Version, &c.PURL, &c.Licenses, &c.Direct, &c.Ecosystem,
-			&c.ProjectSlug, &c.ProjectName, &c.SBOMVersion, &c.Vulns, &sev, &total); err != nil {
+			&c.ProjectSlug, &c.ProjectName, &c.SBOMVersion, &c.Source, &c.Vulns, &sev, &total); err != nil {
 			s.serverError(w, err)
 			return
 		}
@@ -1218,6 +1287,7 @@ type SBOMVersion struct {
 	ID         int64      `json:"id"`
 	Version    string     `json:"version"`
 	Latest     bool       `json:"latest"`
+	Source     string     `json:"source"` // upload | events (derived from the modules of events)
 	Format     string     `json:"format"`
 	Tool       string     `json:"tool"`
 	Subject    string     `json:"subject"`
@@ -1234,7 +1304,7 @@ type SBOMVersion struct {
 	AnalyzedAt *time.Time `json:"analyzedAt"`
 }
 
-const sbomVersionSelect = `SELECT s.id, s.version, s.is_latest, s.format, s.tool, s.subject, s.component_count,
+const sbomVersionSelect = `SELECT s.id, s.version, s.is_latest, s.source, s.format, s.tool, s.subject, s.component_count,
 	(SELECT count(*) FROM sbom_components c WHERE c.sbom_id = s.id AND c.package_id IS NOT NULL),
 	(SELECT count(DISTINCT pv.id) FROM sbom_findings f JOIN project_vulns pv ON pv.id = f.project_vuln_id WHERE f.sbom_id = s.id AND pv.state NOT IN ` + suppressedStates + `),
 	COALESCE(sev.c, 0), COALESCE(sev.h, 0), COALESCE(sev.m, 0), COALESCE(sev.l, 0), COALESCE(sev.u, 0),
@@ -1247,7 +1317,7 @@ const sbomVersionSelect = `SELECT s.id, s.version, s.is_latest, s.format, s.tool
 
 func scanSBOMVersion(row pgx.Row) (*SBOMVersion, error) {
 	v := &SBOMVersion{}
-	err := row.Scan(&v.ID, &v.Version, &v.Latest, &v.Format, &v.Tool, &v.Subject, &v.Components, &v.Covered, &v.Findings,
+	err := row.Scan(&v.ID, &v.Version, &v.Latest, &v.Source, &v.Format, &v.Tool, &v.Subject, &v.Components, &v.Covered, &v.Findings,
 		&v.Critical, &v.High, &v.Medium, &v.Low, &v.Unknown, &v.UploadedBy, &v.UploadedAt, &v.AnalyzedAt)
 	return v, err
 }

@@ -8,11 +8,11 @@ import { useOrg } from "../../lib/org";
 import { timeAgo } from "../../lib/format";
 import type { SBOMVersion } from "../../lib/security";
 import { Badge, Button, Card, CardHeader, CopyButton, Empty, ErrorBox, Field, Input, Loading, Segmented, confirmDialog } from "../../components/ui";
-import { SeverityBar } from "../../components/security";
+import { SBOMVersionName, SeverityBar, eventsSourceHint } from "../../components/security";
 
 type UploadResult = { sbom: SBOMVersion; vulnerabilities: number; new: number; pendingEcosystems: string[] };
 
-export default function ProjectSBOM({ project, admin }: { project: Project; admin: boolean }) {
+export default function ProjectSBOM({ project, admin, onChange }: { project: Project; admin: boolean; onChange: (p: Project) => void }) {
   const { org, to, api: orgApi } = useOrg();
   const { baseUrl } = useConfig();
   const versions = useApi<SBOMVersion[]>(orgApi(`/projects/${project.slug}/sboms`));
@@ -49,12 +49,46 @@ export default function ProjectSBOM({ project, admin }: { project: Project; admi
     }
   }
 
+  const [toggling, setToggling] = useState(false);
+  async function setPassive(on: boolean) {
+    if (
+      !on &&
+      versions.data?.some((v) => v.source === "events") &&
+      !(await confirmDialog({
+        title: "Stop deriving packages from events?",
+        message: "The SBOM derived from events and its findings are removed; analyses of vulnerabilities are kept.",
+        confirmLabel: "Turn off",
+        danger: true,
+      }))
+    )
+      return;
+    setToggling(true);
+    setError(null);
+    try {
+      onChange(
+        await api<Project>(orgApi(`/projects/${project.slug}`), {
+          method: "PUT",
+          body: { name: project.name, slug: project.slug, platform: project.platform, passiveSbom: on },
+        }),
+      );
+      versions.reload();
+    } catch (e) {
+      setError(e);
+    } finally {
+      setToggling(false);
+    }
+  }
+
   async function makeLatest(v: SBOMVersion) {
     versions.setData(await api<SBOMVersion[]>(orgApi(`/projects/${project.slug}/sboms/${v.id}/latest`), { method: "PUT" }));
   }
 
   async function remove(v: SBOMVersion) {
-    if (!(await confirmDialog({ title: `Delete SBOM ${v.version}?`, message: "Its findings are removed; analyses of vulnerabilities are kept.", confirmLabel: "Delete", danger: true })))
+    const passive = v.source === "events";
+    const message = passive
+      ? "Its findings and the packages collected from events are removed; analyses of vulnerabilities are kept. It is built again from new events."
+      : "Its findings are removed; analyses of vulnerabilities are kept.";
+    if (!(await confirmDialog({ title: passive ? "Delete the SBOM derived from events?" : `Delete SBOM ${v.version}?`, message, confirmLabel: "Delete", danger: true })))
       return;
     await api(orgApi(`/projects/${project.slug}/sboms/${v.id}`), { method: "DELETE" });
     versions.reload();
@@ -96,6 +130,25 @@ curl -s "${endpoint}latest/" -H "Authorization: Bearer $FAULTLINE_TOKEN" \\
   return (
     <div className="space-y-4">
       <Card>
+        <label className={`flex items-start gap-3 p-4 ${admin ? "cursor-pointer" : ""}`} title={eventsSourceHint}>
+          <input
+            type="checkbox"
+            className="mt-0.5 size-4 accent-primary"
+            checked={project.passiveSbom}
+            disabled={!admin || toggling}
+            onChange={(e) => setPassive(e.target.checked)}
+          />
+          <span className="text-sm">
+            <span className="font-medium">Derive an SBOM from events</span>
+            <span className="block text-xs text-muted">
+              Uses the packages and versions Sentry SDKs report with each error (Python, Node.js, Ruby, PHP, Java, Go) to find vulnerabilities without an upload.
+              Uploaded SBOMs take precedence. Updated every few minutes.
+            </span>
+          </span>
+        </label>
+      </Card>
+
+      <Card>
         <CardHeader
           title="Versions"
           subtitle="Dashboards and alerts use the latest version. Uploading a version again replaces it."
@@ -109,7 +162,7 @@ curl -s "${endpoint}latest/" -H "Authorization: Bearer $FAULTLINE_TOKEN" \\
           <Loading />
         ) : versions.data?.length === 0 ? (
           <Empty icon={<FileUp className="size-5" />} title="No SBOM yet">
-            Upload one below or from your CI pipeline.
+            Upload one below or from your CI pipeline{project.passiveSbom ? "; until then one is derived from events" : ", or derive one from events above"}.
           </Empty>
         ) : (
           <div className="overflow-x-auto">
@@ -127,10 +180,16 @@ curl -s "${endpoint}latest/" -H "Authorization: Bearer $FAULTLINE_TOKEN" \\
                 {versions.data?.map((v) => (
                   <tr key={v.id}>
                     <td className="px-4 py-2.5">
-                      <span className="font-mono font-medium">{v.version}</span> {v.latest && <Badge tone="primary">latest</Badge>}
+                      <SBOMVersionName version={v.version} source={v.source} className="font-medium" /> {v.latest && <Badge tone="primary">latest</Badge>}
                       <div className="text-xs text-muted">
-                        {v.format}
-                        {v.tool && ` · ${v.tool}`}
+                        {v.source === "events" ? (
+                          <span title={eventsSourceHint}>{v.latest ? "Used until an SBOM is uploaded" : "Not used: an uploaded SBOM is the latest version"}</span>
+                        ) : (
+                          <>
+                            {v.format}
+                            {v.tool && ` · ${v.tool}`}
+                          </>
+                        )}
                       </div>
                     </td>
                     <td className="w-48 px-4 py-2.5">
@@ -143,7 +202,7 @@ curl -s "${endpoint}latest/" -H "Authorization: Bearer $FAULTLINE_TOKEN" \\
                       {v.components} · {v.covered} covered
                     </td>
                     <td className="hidden px-4 py-2.5 text-xs text-muted sm:table-cell">
-                      {timeAgo(v.uploadedAt)}
+                      {v.source === "events" ? `updated ${timeAgo(v.uploadedAt)}` : timeAgo(v.uploadedAt)}
                       {v.uploadedBy && ` by ${v.uploadedBy}`}
                     </td>
                     <td className="px-4 py-2.5">
