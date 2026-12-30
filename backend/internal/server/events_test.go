@@ -42,6 +42,13 @@ func TestIssueSeen(t *testing.T) {
 	if n := unseen(); n != 1 {
 		t.Fatalf("unseen before opening = %d, want 1", n)
 	}
+	// The preview in the issue list loads the latest event without opening the issue.
+	if rec := e.call("GET", "/ui-api/issues/"+itoa(issueID)+"/events/latest", sess, nil); rec.Code != 200 {
+		t.Fatalf("latest event = %d, want 200", rec.Code)
+	}
+	if n := unseen(); n != 1 {
+		t.Fatalf("unseen after preview = %d, want 1", n)
+	}
 	type detail struct{ Issue Issue }
 	if got := decode[detail](t, e.call("GET", "/ui-api/issues/"+itoa(issueID), sess, nil)).Issue; got.HasSeen {
 		t.Fatalf("first visit already reports the issue as seen")

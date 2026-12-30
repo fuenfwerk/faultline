@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
-    "typecheck": "tsc -b"
+    "typecheck": "tsc -b",
+    "test": "node --test \"test/*.test.ts\""
   },
   "dependencies": {
     "@fontsource/ibm-plex-mono": "5.3.2",

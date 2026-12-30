@@ -3,6 +3,7 @@ import { Link, useLocation, useNavigate } from "react-router";
 import { Bug, ChevronLeft, ChevronRight, Clock, Merge, Star, UserRound, Users } from "lucide-react";
 import { api, type Issue, type IssueUpdate } from "../lib/api";
 import { IgnoreButton, ResolveButton, SubstatusBadge, UnresolveButton } from "../components/IssueActions";
+import { useIssuePreview } from "../components/IssuePreview";
 import AssigneePicker, { assigneeValue, useAssignees } from "../components/Assignee";
 import Menu from "../components/Menu";
 import { useApi, useProjects, useQueryState } from "../lib/hooks";
@@ -50,6 +51,7 @@ export default function Issues() {
   useEffect(() => setSelected(new Set()), [path]);
 
   const issues = data?.issues ?? [];
+  const preview = useIssuePreview(issues);
   // Issues that left the list (resolved, merged, deleted, live updates) are no longer selected.
   useEffect(() => {
     if (!data) return;
@@ -211,7 +213,7 @@ export default function Issues() {
         ) : (
           <ul className={cn("divide-y divide-line transition-opacity", loading && "opacity-60")}>
             {issues.map((i) => (
-              <li key={i.id} className="flex items-center gap-3 px-4 py-3 transition hover:bg-surface-2/60">
+              <li key={i.id} className="flex items-center gap-3 px-4 py-3 transition hover:bg-surface-2/60 has-[a[aria-describedby]]:bg-surface-2/60">
                 <input
                   type="checkbox"
                   className="size-4 accent-primary"
@@ -230,7 +232,7 @@ export default function Issues() {
                   />
                 </span>
                 <div className="grid min-w-0 flex-1 grid-cols-[1fr_auto] items-center gap-4 md:grid-cols-[1fr_140px_80px_70px_32px]">
-                  <Link to={to(`/issues/${i.id}`)} state={{ list: location.pathname + location.search }} className="group min-w-0">
+                  <Link to={to(`/issues/${i.id}`)} state={{ list: location.pathname + location.search }} className="group min-w-0" {...preview.trigger(i.id)}>
                     <div className="flex items-center gap-2">
                       <LevelDot level={i.level} />
                       <span className="truncate font-medium group-hover:text-primary">{i.title}</span>
@@ -282,6 +284,7 @@ export default function Issues() {
           </div>
         )}
       </Card>
+      {preview.card}
     </div>
   );
 }
