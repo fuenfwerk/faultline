@@ -21,7 +21,7 @@ docker run -d --rm --name faultline-test-db -e POSTGRES_USER=test -e POSTGRES_PA
   -p 127.0.0.1:55432:5432 postgres:17-alpine
 cd backend && go vet ./... && \
   FAULTLINE_TEST_DATABASE_URL='postgres://test:test@127.0.0.1:55432/postgres?sslmode=disable' go test ./...
-cd frontend && npm ci && npm run build      # tsc -b + vite build; `npm run typecheck` for types only
+cd frontend && npm ci && npm test && npm run build   # node --test, tsc -b + vite build; `npm run typecheck` for types only
 ```
 
 `internal/server` takes about two minutes. Without a local Go toolchain, run the same in `golang:1.26-alpine`

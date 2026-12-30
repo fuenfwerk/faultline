@@ -19,7 +19,8 @@ startup instead; then no setup is offered and no token is logged.
 - **Grouping** like Sentry: SDK `fingerprint` (incl. `{{ default }}`), otherwise exception type + in-app
   frames (filename hashes stripped), message templates, numbers/UUIDs normalized.
 - Issues with short IDs (`PROJ-1A`), frequency charts, tag facets, user counts, stack traces with source
-  context & locals, breadcrumbs, request, contexts, attachments.
+  context & locals, breadcrumbs, request, contexts, attachments. Hovering (or focusing) an issue in the list
+  previews its latest event: full message, top app frames, request, environment, release, server.
 - **Workflow:** assign to users or teams, comments, activity log, bookmarks, subscriptions, resolve
   (now / in next release / in release X), ignore (forever / for a duration / until N more events), merge,
   substatus new · ongoing · regressed · escalating, assignment & comment e-mails. Issues can only be assigned to
